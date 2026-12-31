@@ -82,8 +82,7 @@ namespace DesktopMemo
         {
             try
             {
-                var root = Path.GetDirectoryName(new TaskBoard().BoardPath) ?? AppContext.BaseDirectory;
-                var dir = Path.Combine(root, ".workbuddy");
+                var dir = TaskBoard.RuntimeDataDir();
                 Directory.CreateDirectory(dir);
                 var log = Path.Combine(dir, "desk_widget_crash.log");
                 var sb = new StringBuilder();

@@ -77,20 +77,31 @@ namespace DesktopMemo
         public string BoardPath { get; }
         public string StatePath { get; }
 
+        /// <summary>运行时数据目录：%LOCALAPPDATA%\Smart2To（状态与日志，不写入软件目录或看板目录）。</summary>
+        public static string RuntimeDataDir()
+        {
+            var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (string.IsNullOrEmpty(local)) local = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (string.IsNullOrEmpty(local)) local = AppContext.BaseDirectory;
+            return Path.Combine(local, "Smart2To");
+        }
+
+        public static string DefaultStatePath()
+        {
+            return Path.Combine(RuntimeDataDir(), "widget_state.json");
+        }
+
         public TaskBoard()
         {
             BoardPath = FindBoard();
-            var root = Path.GetDirectoryName(BoardPath) ?? AppContext.BaseDirectory;
-            StatePath = Path.Combine(root, ".workbuddy", "widget_state.json");
+            StatePath = DefaultStatePath();
         }
 
-        /// <summary>指定看板路径；状态文件缺省放在看板同目录的 .workbuddy/widget_state.json（自检可单独指定）。</summary>
+        /// <summary>指定看板路径；状态文件缺省放在 %LOCALAPPDATA%\Smart2To\widget_state.json（自检可单独指定）。</summary>
         public TaskBoard(string boardPath, string statePath = null)
         {
             BoardPath = boardPath;
-            StatePath = !string.IsNullOrEmpty(statePath)
-                ? statePath
-                : Path.Combine(Path.GetDirectoryName(boardPath) ?? AppContext.BaseDirectory, ".workbuddy", "widget_state.json");
+            StatePath = !string.IsNullOrEmpty(statePath) ? statePath : DefaultStatePath();
         }
 
         /// <summary>
@@ -399,13 +410,30 @@ namespace DesktopMemo
 
         public WidgetState LoadState()
         {
+            var opts = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
             try
             {
                 if (File.Exists(StatePath))
                 {
-                    var opts = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
                     var st = JsonSerializer.Deserialize<WidgetState>(File.ReadAllText(StatePath, Encoding.UTF8), opts);
                     if (st != null) return st;
+                }
+            }
+            catch { /* ignore */ }
+
+            // 兼容旧版：状态文件曾在 <看板目录>\.workbuddy\widget_state.json，读到后迁移到新位置
+            try
+            {
+                var root = Path.GetDirectoryName(BoardPath);
+                var legacy = string.IsNullOrEmpty(root) ? null : Path.Combine(root, ".workbuddy", "widget_state.json");
+                if (legacy != null && File.Exists(legacy))
+                {
+                    var st = JsonSerializer.Deserialize<WidgetState>(File.ReadAllText(legacy, Encoding.UTF8), opts);
+                    if (st != null)
+                    {
+                        SaveState(st);
+                        return st;
+                    }
                 }
             }
             catch { /* ignore */ }

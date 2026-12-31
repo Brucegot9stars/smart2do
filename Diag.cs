@@ -4,7 +4,7 @@ using System.Text;
 
 namespace DesktopMemo
 {
-    /// <summary>轻量诊断日志：只记录拖动/缩放的关键事件，写入 .workbuddy/desk_widget_drag.log，便于复现问题时定位。</summary>
+    /// <summary>轻量诊断日志：只记录拖动/缩放的关键事件，写入 %LOCALAPPDATA%\Smart2To\desk_widget_drag.log，便于复现问题时定位。</summary>
     internal static class Diag
     {
         private static readonly object Gate = new object();
@@ -13,10 +13,7 @@ namespace DesktopMemo
         {
             try
             {
-                string root = null;
-                try { root = Path.GetDirectoryName(new TaskBoard().BoardPath); } catch { }
-                if (string.IsNullOrEmpty(root)) root = AppContext.BaseDirectory;
-                var dir = Path.Combine(root, ".workbuddy");
+                var dir = TaskBoard.RuntimeDataDir();
                 Directory.CreateDirectory(dir);
                 var path = Path.Combine(dir, "desk_widget_drag.log");
                 lock (Gate)

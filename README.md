@@ -48,11 +48,11 @@ git push origin v2.0.0
 release\DeskMemoWidget.exe --selftest
 ```
 
-报告写到 `%TEMP%\deskmemo_selftest.txt`（38 项）。
+报告写到 `%TEMP%\deskmemo_selftest.txt`（40 项）。
 
 ## 数据
 
 - 任务看板：`任务看板.md`（唯一输入源，人可读主稿）
 - SQLite：`%USERPROFILE%\.smart2do\smart2do.db`（便签每 7 秒同步：看板变 → 写库；库侧改 → 回写看板）
-- 窗口状态：看板同目录的 `.workbuddy\widget_state.json`（位置/尺寸/置顶/开关）
+- 窗口状态与日志：`%LOCALAPPDATA%\Smart2To\`（`widget_state.json`、`desk_widget_drag.log`、`desk_widget_crash.log`）；不会写到软件目录或看板目录。旧版位于看板目录 `.workbuddy\widget_state.json` 的状态会在首次启动时自动迁移。
 - 新增任务责任人：默认取环境变量 `SMART2DO_OWNER`，未设置时使用当前 Windows 用户名；也可在「责任人」列手动修改看板。

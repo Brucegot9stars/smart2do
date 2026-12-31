@@ -139,6 +139,27 @@ namespace DesktopMemo
             check("状态：ShowDone 开关可持久化", st.LoadState().ShowDone == false);
             try { File.Delete(statePath); Directory.Delete(dir, true); } catch { }
 
+            // 11.5) 运行时数据目录与旧状态迁移：不再写入软件目录/看板目录的 .workbuddy
+            var rdd = TaskBoard.RuntimeDataDir();
+            var localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            check("状态：运行时数据目录位于 LocalAppData\\Smart2To",
+                rdd.EndsWith(Path.Combine("Smart2To"), StringComparison.OrdinalIgnoreCase)
+                && (string.IsNullOrEmpty(localApp) || rdd.StartsWith(localApp, StringComparison.OrdinalIgnoreCase)));
+            var mDir = Path.Combine(Path.GetTempPath(), "deskmemo_migrate_selftest_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(mDir);
+            var mBoard = Path.Combine(mDir, "任务看板.md");
+            File.WriteAllText(mBoard, "# 任务看板\n", new UTF8Encoding(false));
+            var legacyDir = Path.Combine(mDir, ".workbuddy");
+            Directory.CreateDirectory(legacyDir);
+            File.WriteAllText(Path.Combine(legacyDir, "widget_state.json"),
+                "{\"X\":12,\"Y\":34,\"Pinned\":false}", new UTF8Encoding(false));
+            var newState = Path.Combine(mDir, "new_state.json");
+            var mtb = new TaskBoard(mBoard, newState);
+            var migrated = mtb.LoadState();
+            check("状态：旧 .workbuddy/widget_state.json 自动迁移到新位置",
+                migrated.X == 12 && migrated.Y == 34 && migrated.Pinned == false && File.Exists(newState));
+            try { Directory.Delete(mDir, true); } catch { }
+
             // 12) 看板解析与状态回写（对临时副本）
             var tmpDir = Path.Combine(Path.GetTempPath(), "deskmemo_board_selftest_" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(tmpDir);
