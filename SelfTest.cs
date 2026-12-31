@@ -141,10 +141,10 @@ namespace DesktopMemo
 
             // 11.5) 运行时数据目录与旧状态迁移：不再写入软件目录/看板目录的 .workbuddy
             var rdd = TaskBoard.RuntimeDataDir();
-            var localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            check("状态：运行时数据目录位于 LocalAppData\\Smart2To",
-                rdd.EndsWith(Path.Combine("Smart2To"), StringComparison.OrdinalIgnoreCase)
-                && (string.IsNullOrEmpty(localApp) || rdd.StartsWith(localApp, StringComparison.OrdinalIgnoreCase)));
+            var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            check("状态：运行时数据目录位于 UserProfile\\.smart2do",
+                rdd.EndsWith(Path.Combine(".smart2do"), StringComparison.OrdinalIgnoreCase)
+                && (string.IsNullOrEmpty(userProfile) || rdd.StartsWith(userProfile, StringComparison.OrdinalIgnoreCase)));
             var mDir = Path.Combine(Path.GetTempPath(), "deskmemo_migrate_selftest_" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(mDir);
             var mBoard = Path.Combine(mDir, "任务看板.md");
@@ -256,6 +256,242 @@ namespace DesktopMemo
                     vis.Exists(t => t.Id == "T2") && !vis.Exists(t => t.Id == "T3"));
 
                 try { Directory.Delete(sDir, true); } catch { }
+            }
+
+            // 15) 侧边栏任务大纲：按状态分组、截止排序、搜索过滤、分组收起
+            {
+                var now = new DateTime(2026, 12, 31, 12, 0, 0);
+                var sample = new System.Collections.Generic.List<TaskItem>
+                {
+                    new TaskItem { Id = "T1", Desc = "写年终总结", Status = "进行中", Due = now.AddHours(2), DueText = "2026-12-31 14:00" },
+                    new TaskItem { Id = "T3", Desc = "整理会议纪要", Status = "进行中", People = "张三", Due = now.AddDays(2), DueText = "2027-01-02 12:00" },
+                    new TaskItem { Id = "T5", Desc = "待确认事项", Status = "待确认" },
+                    new TaskItem { Id = "T2", Desc = "年终述职材料", Status = "已完成", Due = now.AddHours(-1), DueText = "2026-12-31 11:00" },
+                    new TaskItem { Id = "T4", Desc = "废弃事项", Status = "已废弃", Due = now.AddDays(1), DueText = "2027-01-01 12:00" },
+                };
+                var none = new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+
+                var all = OutlineBuilder.Build(sample, "", none, now);
+                bool grouped = all.Count == 9
+                    && all[0].IsGroup && all[0].GroupName == "进行中" && all[0].GroupCount == "2"
+                    && all[1].Id == "T1" && all[2].Id == "T3"
+                    && all[3].IsGroup && all[3].GroupName == "待确认" && all[4].Id == "T5"
+                    && all[5].IsGroup && all[5].GroupName == "已完成" && all[6].Id == "T2" && all[6].TitleDecorations != null
+                    && all[7].IsGroup && all[7].GroupName == "已废弃" && all[8].Id == "T4";
+                check("大纲：按状态分组（进行中/待确认/已完成/已废弃）且组内按截止排序", grouped);
+
+                var hit = OutlineBuilder.Build(sample, "年终", none, now);
+                check("大纲：搜索「年终」只保留命中的任务与所属分组",
+                    hit.Count == 4 && hit[0].GroupName == "进行中" && hit[1].Id == "T1"
+                    && hit[2].GroupName == "已完成" && hit[3].Id == "T2");
+
+                var multi = OutlineBuilder.Build(sample, "T3 张三", none, now);
+                var miss = OutlineBuilder.Build(sample, "不存在XYZ", none, now);
+                check("大纲：多关键字需同时命中；无匹配返回空",
+                    multi.Count == 2 && multi[1].Id == "T3" && miss.Count == 0);
+
+                var collapsed = new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal) { "进行中" };
+                var folded = OutlineBuilder.Build(sample, "", collapsed, now);
+                bool foldOk = folded.Count == 7 && folded[0].IsGroup && folded[0].GroupName == "进行中"
+                    && folded[0].GroupGlyph == "\uE76C" && folded[1].IsGroup && folded[1].GroupName == "待确认";
+                var searchExpanded = OutlineBuilder.Build(sample, "T1", collapsed, now);
+                check("大纲：分组可收起；搜索时强制展开命中分组",
+                    foldOk && searchExpanded.Count == 2 && searchExpanded[1].Id == "T1");
+            }
+
+            // 16) 配置：settings.json 读写、目录默认值与数据库路径解析
+            {
+                var cfgDir = Path.Combine(Path.GetTempPath(), "deskmemo_cfg_selftest_" + Guid.NewGuid().ToString("N"));
+                var cfgPath = Path.Combine(cfgDir, "settings.json");
+                var empty = AppSettings.ReadFile(cfgPath);
+                check("配置：配置文件缺失时回退空配置（使用默认目录）", empty.DbDir == null && empty.LogDir == null);
+                check("配置：透明度默认 100%、明暗风格默认跟随系统",
+                    AppSettings.NormalizeOpacity(empty.OpacityPercent) == 100
+                    && AppSettings.NormalizeTheme(empty.Theme) == AppSettings.ThemeSystem
+                    && AppSettings.NormalizeTheme(null) == AppSettings.ThemeSystem);
+
+                AppSettings.WriteFile(cfgPath, @"D://Smart2ToData", @"D://Smart2ToLogs", 75, "light");
+                var cfgLoaded = AppSettings.ReadFile(cfgPath);
+                check("配置：数据库工作目录、日志目录、透明度与明暗风格可持久化读回",
+                    cfgLoaded.DbDir == @"D://Smart2ToData" && cfgLoaded.LogDir == @"D://Smart2ToLogs"
+                    && cfgLoaded.OpacityPercent == 75 && cfgLoaded.Theme == "light");
+
+                // 旧目录配置迁移：保留字体等配置，旧默认日志目录清空以跟随新默认
+                var migOldDir = Path.Combine(cfgDir, "old");
+                var migNewDir = Path.Combine(cfgDir, "new");
+                Directory.CreateDirectory(migOldDir);
+                var oldCfg = Path.Combine(migOldDir, "settings.json");
+                AppSettings.WriteFile(oldCfg, null, migOldDir, 88, "dark", "KaiTi", null, null, 12, 14.5, false, true);
+                var migNewCfg = Path.Combine(migNewDir, "settings.json");
+                check("配置：旧版 settings.json 自动迁移（保留字体字号，旧默认日志目录改随新默认，不覆盖已有配置）",
+                    AppSettings.MigrateSettingsFile(oldCfg, migNewCfg, migOldDir)
+                    && File.Exists(migNewCfg)
+                    && AppSettings.ReadFile(migNewCfg).LogDir == null
+                    && AppSettings.ReadFile(migNewCfg).FontFamily == "KaiTi"
+                    && AppSettings.ReadFile(migNewCfg).OpacityPercent == 88
+                    && !AppSettings.MigrateSettingsFile(oldCfg, migNewCfg, migOldDir));
+
+                check("配置：数据库文件为 <工作目录>\\smart2do.db，留空走默认目录",
+                    AppSettings.DbPathFor(@"D:\Smart2ToData") == Path.Combine(@"D:\Smart2ToData", "smart2do.db")
+                    && AppSettings.DbPathFor("") == Path.Combine(AppSettings.DefaultDbDir, "smart2do.db")
+                    && AppSettings.DefaultLogDir == TaskBoard.RuntimeDataDir());
+
+                // 字体 / 字号配置
+                AppSettings.WriteFile(cfgPath, null, null, 100, "dark", "KaiTi", "SimSun", "Microsoft YaHei UI", 10, 13.5, true, true);
+                var tf = AppSettings.ReadFile(cfgPath);
+                check("字体：统一 / 分开字体、分开开关、字号与标题加粗可持久化读回",
+                    tf.FontFamily == "KaiTi" && tf.TitleFontFamily == "SimSun" && tf.ContentFontFamily == "Microsoft YaHei UI"
+                    && tf.ContentFontSize == 10 && tf.TitleFontSize == 13.5
+                    && tf.SplitTypography == true && tf.TitleBold == true);
+
+                AppSettings.WriteFile(cfgPath, null, null, 100, "light");
+                var tfDefault = AppSettings.ReadFile(cfgPath);
+                check("字体：旧配置无字体字段时回退默认（统一字体、12 / 14.5、加粗、不分开）",
+                    tfDefault.FontFamily == AppSettings.DefaultFontFamily
+                    && tfDefault.ContentFontSize == 12 && tfDefault.TitleFontSize == 14.5
+                    && tfDefault.SplitTypography == false && tfDefault.TitleBold == true);
+
+                check("字体：字号按 0.5 步进并夹在范围内，非法值回退默认",
+                    AppSettings.NormalizeFontSize(99, 12, 7, 20) == 20
+                    && AppSettings.NormalizeFontSize(1, 12, 7, 20) == 7
+                    && AppSettings.NormalizeFontSize(9.26, 12, 7, 20) == 9.5
+                    && AppSettings.NormalizeFontSize(9.74, 12, 7, 20) == 9.5
+                    && AppSettings.NormalizeFontSize(double.NaN, 12, 7, 20) == 12
+                    && AppSettings.NormalizeFontSize(null, 12, 7, 20) == 12);
+
+                check("字体：统一字体留空回退默认，分开字体名去空白，空字体回退默认字体对象",
+                    AppSettings.NormalizeFontFamily("") == AppSettings.DefaultFontFamily
+                    && AppSettings.NormalizeFontFamily("  楷体 ") == "楷体"
+                    && AppSettings.NormalizeFontName("  楷体 ") == "楷体"
+                    && Typography.ToFontFamily("").Source == AppSettings.DefaultFontFamily
+                    && Typography.ToFontFamily("KaiTi").Source == "KaiTi");
+                try { Directory.Delete(cfgDir, true); } catch { }
+            }
+
+            // 17) 任务外观：自定义颜色 / 手动高亮（未设置时保持默认：按剩余时间配色 + 截止前 5 分钟呼吸）
+            {
+                var now = new DateTime(2026, 12, 31, 12, 0, 0);
+                TaskItem Make(TimeSpan delta) => new TaskItem
+                {
+                    Id = "T1", Desc = "样式测试", Status = "进行中",
+                    Due = now + delta, Delta = delta, DueText = (now + delta).ToString("yyyy-MM-dd HH:mm"),
+                };
+                System.Windows.Media.Color ColorOf(System.Windows.Media.Brush b)
+                    => (b as System.Windows.Media.SolidColorBrush)?.Color ?? default;
+
+                var far = Make(TimeSpan.FromHours(30));   // 超过 1 天：默认强调色为黄色
+                var near = Make(TimeSpan.FromMinutes(2));
+
+                var defFar = TaskVm.From(far, true, true);
+                check("时间轴：左侧日期显示为 yyyy/MM/dd（含年份），下方时间为 HH:mm:ss",
+                    defFar.DateText == "2027/01/01" && defFar.DateText.Length == 10
+                    && defFar.DateText[4] == '/' && defFar.DateText[7] == '/'
+                    && defFar.TimeText == "18:00:00");
+
+                // 时间线树布局：0 左（默认）/ 1 中（左右交替）/ 2 右
+                var layoutRight = TaskVm.From(far, true, true, null, 2, false);
+                check("时间线布局：左侧（默认）箭头朝左日期右对齐；右侧模式箭头朝右日期左对齐",
+                    defFar.ArrowLeftVis == System.Windows.Visibility.Visible
+                    && defFar.ArrowRightVis == System.Windows.Visibility.Collapsed
+                    && defFar.DateAlign == System.Windows.HorizontalAlignment.Right
+                    && defFar.CenterLeftVis == System.Windows.Visibility.Collapsed
+                    && defFar.CenterRightVis == System.Windows.Visibility.Collapsed
+                    && layoutRight.ArrowLeftVis == System.Windows.Visibility.Collapsed
+                    && layoutRight.ArrowRightVis == System.Windows.Visibility.Visible
+                    && layoutRight.DateAlign == System.Windows.HorizontalAlignment.Left);
+                var centerLeft = TaskVm.From(far, true, true, null, 1, true);
+                var centerRight = TaskVm.From(far, true, true, null, 1, false);
+                check("时间线布局：中间左右交替（左列项箭头朝右、右列项箭头朝左）",
+                    centerLeft.CenterLeftVis == System.Windows.Visibility.Visible
+                    && centerLeft.CenterRightVis == System.Windows.Visibility.Collapsed
+                    && centerLeft.ArrowRightVis == System.Windows.Visibility.Visible
+                    && centerRight.CenterRightVis == System.Windows.Visibility.Visible
+                    && centerRight.CenterLeftVis == System.Windows.Visibility.Collapsed
+                    && centerRight.ArrowLeftVis == System.Windows.Visibility.Visible);
+                var defNear = TaskVm.From(near, true, true);
+                check("外观：未设置颜色/高亮时走默认（远期默认强调色且不呼吸、临期自动呼吸）",
+                    !defFar.HasCustomColor && !defFar.IsHighlighted && !defFar.IsDueSoon
+                    && ColorOf(defFar.Accent) == ThemeManager.CurrentPalette.TaskAccent
+                    && defNear.IsHighlighted && defNear.IsDueSoon);
+
+                var blue = new TaskStyle { Color = "#5aa9ff" };
+                var custom = TaskVm.From(far, true, true, blue);
+                check("外观：设置颜色后覆盖默认强调色且仍按时间决定是否呼吸",
+                    custom.HasCustomColor && ColorOf(custom.Accent) == System.Windows.Media.Color.FromRgb(0x5A, 0xA9, 0xFF)
+                    && !custom.IsHighlighted);
+
+                var forced = TaskVm.From(far, true, true, new TaskStyle { Color = "#5AA9FF", Highlight = true });
+                check("外观：手动高亮让远期任务也进入高亮，并采用自定义色系",
+                    forced.IsHighlighted && !forced.IsDueSoon
+                    && ColorOf(forced.HighlightBorder) == System.Windows.Media.Color.FromRgb(0x5A, 0xA9, 0xFF)
+                    && ColorOf(forced.HighlightBackground) != System.Windows.Media.Color.FromRgb(0x3B, 0x2F, 0x1B));
+
+                var muted = TaskVm.From(near, true, true, new TaskStyle { Highlight = false });
+                check("外观：关闭高亮后临期任务不再呼吸（自动判定仍为即将到期）",
+                    muted.IsDueSoon && !muted.IsHighlighted);
+
+                var doneItem = Make(TimeSpan.FromMinutes(2));
+                doneItem.Status = "已完成";
+                var doneVm = TaskVm.From(doneItem, true, true, new TaskStyle { Highlight = true, Color = "#52D273" });
+                check("外观：已完成任务即使手动高亮也不呼吸，自定义颜色仍可显示",
+                    doneVm.IsCompleted && !doneVm.IsHighlighted
+                    && ColorOf(doneVm.Accent) == System.Windows.Media.Color.FromRgb(0x52, 0xD2, 0x73));
+
+                check("外观：颜色规范化（大小写/缺 # 补全）与非法值回退",
+                    TaskStylePalette.NormalizeColor("5aa9ff") == "#5AA9FF"
+                    && TaskStylePalette.NormalizeColor("#abc") == "#AABBCC"
+                    && TaskStylePalette.NormalizeColor("not-a-color") == null
+                    && TaskStylePalette.NameOf("#5AA9FF") == "蓝色"
+                    && new TaskStyle { Color = "", Highlight = null }.IsEmpty
+                    && !new TaskStyle { Highlight = false }.IsEmpty);
+
+                var styleBoard = new TaskBoard(Path.Combine(Path.GetTempPath(), "no_board.md"), statePath: Path.Combine(Path.GetTempPath(), "deskmemo_style_state_" + Guid.NewGuid().ToString("N") + ".json"));
+                styleBoard.UpdateState(s =>
+                {
+                    s.TaskStyles = new System.Collections.Generic.Dictionary<string, TaskStyle>
+                    {
+                        ["T1"] = new TaskStyle { Color = "#5AA9FF", Highlight = true },
+                        ["T2"] = new TaskStyle { Highlight = false },
+                    };
+                });
+                var styleLoaded = styleBoard.LoadState();
+                var savedT1 = styleLoaded.TaskStyles != null && styleLoaded.TaskStyles.TryGetValue("T1", out var s1) ? s1 : null;
+                var savedT2 = styleLoaded.TaskStyles != null && styleLoaded.TaskStyles.TryGetValue("T2", out var s2) ? s2 : null;
+                check("外观：颜色与高亮随状态文件持久化读回",
+                    savedT1 != null && savedT1.Color == "#5AA9FF" && savedT1.Highlight == true
+                    && savedT2 != null && savedT2.Color == null && savedT2.Highlight == false);
+                try { File.Delete(styleBoard.StatePath); } catch { }
+
+                var outlineTasks = new System.Collections.Generic.List<TaskItem> { far };
+                var styleMap = new System.Collections.Generic.Dictionary<string, TaskStyle> { ["T1"] = new TaskStyle { Color = "#5AA9FF" } };
+                var outlineStyled = OutlineBuilder.Build(outlineTasks, "", new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal), now, styleMap);
+                check("外观：侧边栏大纲同步使用自定义颜色",
+                    outlineStyled.Count == 2 && ColorOf(outlineStyled[1].Accent) == System.Windows.Media.Color.FromRgb(0x5A, 0xA9, 0xFF));
+            }
+
+            // 18) 主题与透明度：解析规则、钳制、调色板差异
+            {
+                check("主题：跟随系统时按系统开关解析浅色/深色",
+                    ThemeManager.ResolveTheme("system", true) == ThemeKind.Light
+                    && ThemeManager.ResolveTheme("system", false) == ThemeKind.Dark);
+                check("主题：浅色/深色固定模式不受系统开关影响",
+                    ThemeManager.ResolveTheme("light", false) == ThemeKind.Light
+                    && ThemeManager.ResolveTheme("dark", true) == ThemeKind.Dark
+                    && ThemeManager.ResolveTheme("unknown", false) == ThemeKind.Dark);
+                check("主题：浅色调色板与深色调色板配色不同（卡片底色/文字/强调色）",
+                    ThemePalette.Light.CardBackground != ThemePalette.Dark.CardBackground
+                    && ThemePalette.Light.Text != ThemePalette.Dark.Text
+                    && ThemePalette.Light.TaskAccent != ThemePalette.Dark.TaskAccent);
+                check("透明度：百分比规范化并夹在 40–100，系数换算正确",
+                    AppSettings.NormalizeOpacity(10) == 40
+                    && AppSettings.NormalizeOpacity(250) == 100
+                    && AppSettings.NormalizeOpacity(double.NaN) == 100
+                    && Math.Abs(AppSettings.OpacityFactor(70) - 0.70) < 0.0001
+                    && Math.Abs(AppSettings.OpacityFactor(0) - 0.40) < 0.0001);
+                check("主题：主题规范化仅接受 system/light/dark",
+                    AppSettings.NormalizeTheme(" LIGHT ") == "light"
+                    && AppSettings.NormalizeTheme("dark") == "dark"
+                    && AppSettings.NormalizeTheme("neon") == "system");
             }
 
             say(fail == 0 ? "ALL PASS" : $"{fail} FAILED");

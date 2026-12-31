@@ -12,32 +12,125 @@
         Loaded="Window_Loaded" Closing="Window_Closing">
 
     <Window.Resources>
-        <DataTemplate x:Key="TaskTemplate">
+        <!-- 时间线左侧日期 / 时间块（复用：左 / 右 / 中间布局） -->
+        <DataTemplate x:Key="TaskDateBlock">
+            <StackPanel>
+                <TextBlock Text="{Binding DateText}" Foreground="{DynamicResource DateBrush}"
+                           FontSize="{DynamicResource TaskMetaFontSize}" FontFamily="{DynamicResource TaskContentFontFamily}"
+                           FontWeight="SemiBold" HorizontalAlignment="{Binding DateAlign}"/>
+                <TextBlock Text="{Binding TimeText}" Style="{StaticResource CardTimeStyle}"
+                           FontSize="{DynamicResource TaskTimeFontSize}" FontFamily="{DynamicResource TaskContentFontFamily}"
+                           HorizontalAlignment="{Binding DateAlign}" Margin="0,1,0,0"/>
+            </StackPanel>
+        </DataTemplate>
+
+        <!-- 待办卡片主体（复用：左 / 右 / 中间布局）；箭头按布局显示在左或右 -->
+        <DataTemplate x:Key="TaskCardBody">
+            <Grid>
+                <Path Data="M 7,0 L 0,5 L 7,10 Z" Width="7" Height="10" Visibility="{Binding ArrowLeftVis}"
+                      Fill="{Binding Background, ElementName=CardBorder}"
+                      Stroke="{Binding BorderBrush, ElementName=CardBorder}" StrokeThickness="1"
+                      HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-6,15,0,0"/>
+                <Path Data="M 0,0 L 7,5 L 0,10 Z" Width="7" Height="10" Visibility="{Binding ArrowRightVis}"
+                      Fill="{Binding Background, ElementName=CardBorder}"
+                      Stroke="{Binding BorderBrush, ElementName=CardBorder}" StrokeThickness="1"
+                      HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,15,-6,0"/>
+                <Border x:Name="CardBorder" Style="{StaticResource CardBorderStyle}" Margin="0,0,0,12">
+                    <StackPanel>
+                        <TextBlock Text="{Binding Title}" TextWrapping="Wrap" TextDecorations="{Binding TitleDecorations}"
+                                   Style="{StaticResource CardTitleStyle}"
+                                   FontSize="{DynamicResource TaskTitleFontSize}" FontFamily="{DynamicResource TaskTitleFontFamily}"
+                                   FontWeight="{DynamicResource TaskTitleFontWeight}" LineHeight="{DynamicResource TaskTitleLineHeight}"/>
+                        <StackPanel Margin="0,6,0,0">
+                            <Grid Margin="0,0,0,2">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="事项" Foreground="{DynamicResource LabelBrush}" FontSize="{DynamicResource TaskContentFontSize}"
+                               FontFamily="{DynamicResource TaskContentFontFamily}"/>
+                                <TextBlock Grid.Column="1" Text="{Binding FieldMatter}" Foreground="{DynamicResource TextDimBrush}"
+                                           FontSize="{DynamicResource TaskContentFontSize}" FontFamily="{DynamicResource TaskContentFontFamily}"
+                                           TextWrapping="Wrap" LineHeight="{DynamicResource TaskContentLineHeight}"/>
+                            </Grid>
+                            <Grid Margin="0,0,0,2">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="时间" Foreground="{DynamicResource LabelBrush}" FontSize="{DynamicResource TaskContentFontSize}"
+                               FontFamily="{DynamicResource TaskContentFontFamily}"/>
+                                <TextBlock Grid.Column="1" Text="{Binding FieldTime}" Foreground="{DynamicResource TextDimBrush}"
+                                           FontSize="{DynamicResource TaskContentFontSize}" FontFamily="{DynamicResource TaskContentFontFamily}"
+                                           TextWrapping="Wrap" LineHeight="{DynamicResource TaskContentLineHeight}"/>
+                            </Grid>
+                            <Grid Margin="0,0,0,2">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="地点" Foreground="{DynamicResource LabelBrush}" FontSize="{DynamicResource TaskContentFontSize}"
+                               FontFamily="{DynamicResource TaskContentFontFamily}"/>
+                                <TextBlock Grid.Column="1" Text="{Binding FieldPlace}" Foreground="{DynamicResource TextDimBrush}"
+                                           FontSize="{DynamicResource TaskContentFontSize}" FontFamily="{DynamicResource TaskContentFontFamily}"
+                                           TextWrapping="Wrap" LineHeight="{DynamicResource TaskContentLineHeight}"/>
+                            </Grid>
+                            <Grid Margin="0,0,0,2">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="人物" Foreground="{DynamicResource LabelBrush}" FontSize="{DynamicResource TaskContentFontSize}"
+                               FontFamily="{DynamicResource TaskContentFontFamily}"/>
+                                <TextBlock Grid.Column="1" Text="{Binding FieldPeople}" Foreground="{DynamicResource TextDimBrush}"
+                                           FontSize="{DynamicResource TaskContentFontSize}" FontFamily="{DynamicResource TaskContentFontFamily}"
+                                           TextWrapping="Wrap" LineHeight="{DynamicResource TaskContentLineHeight}"/>
+                            </Grid>
+                            <Grid Margin="0,0,0,2">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="任务" Foreground="{DynamicResource LabelBrush}" FontSize="{DynamicResource TaskContentFontSize}"
+                               FontFamily="{DynamicResource TaskContentFontFamily}"/>
+                                <TextBlock Grid.Column="1" Text="{Binding FieldTask}" Foreground="{DynamicResource TextDimBrush}"
+                                           FontSize="{DynamicResource TaskContentFontSize}" FontFamily="{DynamicResource TaskContentFontFamily}"
+                                           TextWrapping="Wrap" LineHeight="{DynamicResource TaskContentLineHeight}"/>
+                            </Grid>
+                            <Grid Margin="0,0,0,2">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="注意" Foreground="{DynamicResource LabelBrush}" FontSize="{DynamicResource TaskContentFontSize}"
+                               FontFamily="{DynamicResource TaskContentFontFamily}"/>
+                                <TextBlock Grid.Column="1" Text="{Binding FieldNote}" Foreground="{DynamicResource TextDimBrush}"
+                                           FontSize="{DynamicResource TaskContentFontSize}" FontFamily="{DynamicResource TaskContentFontFamily}"
+                                           TextWrapping="Wrap" LineHeight="{DynamicResource TaskContentLineHeight}"/>
+                            </Grid>
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="其他" Foreground="{DynamicResource LabelBrush}" FontSize="{DynamicResource TaskContentFontSize}"
+                                   FontFamily="{DynamicResource TaskContentFontFamily}"/>
+                                <TextBlock Grid.Column="1" Text="{Binding FieldOther}" Foreground="{DynamicResource TextDimBrush}"
+                                           FontSize="{DynamicResource TaskContentFontSize}" FontFamily="{DynamicResource TaskContentFontFamily}"
+                                           TextWrapping="Wrap" LineHeight="{DynamicResource TaskContentLineHeight}"/>
+                            </Grid>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
+                            <TextBlock Text="{Binding Meta}" Foreground="{Binding Accent}"
+                                       FontSize="{DynamicResource TaskMetaFontSize}" FontFamily="{DynamicResource TaskContentFontFamily}"
+                                       FontWeight="SemiBold"/>
+                            <TextBlock Text="{Binding StatusHint}" Foreground="{DynamicResource TextFaintBrush}"
+                                       FontSize="{DynamicResource TaskContentFontSize}" FontFamily="{DynamicResource TaskContentFontFamily}"
+                                       Margin="8,0,0,0" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </DataTemplate>
+
+        <!-- 左侧时间线树（默认）：日期/时间 · 时间线 · 卡片 -->
+        <DataTemplate x:Key="TaskTemplateLeft">
             <Grid x:Name="ItemRoot" Background="Transparent" Margin="10,0,10,0"
                   Opacity="{Binding CardOpacity}"
                   MouseLeftButtonUp="Item_MouseLeftButtonUp"
                   MouseRightButtonUp="Item_MouseRightButtonUp">
-                
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="44"/>
+                    <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="22"/>
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
 
+                <ContentPresenter Grid.Column="0" Content="{Binding}" ContentTemplate="{StaticResource TaskDateBlock}"
+                                  Width="{DynamicResource TaskDateColumnWidth}" VerticalAlignment="Top" Margin="0,13,8,0"/>
 
-                <!-- 日期 / 时间 -->
-                <StackPanel Grid.Column="0" VerticalAlignment="Top" Margin="0,13,8,0">
-                    <TextBlock Text="{Binding DateText}" Foreground="{StaticResource DateBrush}"
-                               FontSize="10.5" FontWeight="SemiBold" HorizontalAlignment="Right"/>
-                    <TextBlock Text="{Binding TimeText}" Style="{StaticResource CardTimeStyle}"
-                               FontSize="9" HorizontalAlignment="Right" Margin="0,1,0,0"/>
-                </StackPanel>
-
-                <!-- 时间轴 -->
                 <Grid Grid.Column="1">
-                    <Rectangle Width="2" Fill="{StaticResource LineBrush}" HorizontalAlignment="Center"
+                    <Rectangle Width="2" Fill="{DynamicResource LineBrush}" HorizontalAlignment="Center"
                                VerticalAlignment="Top" Height="20" Visibility="{Binding TopLineVis}"/>
-                    <Rectangle Width="2" Fill="{StaticResource LineBrush}" HorizontalAlignment="Center"
+                    <Rectangle Width="2" Fill="{DynamicResource LineBrush}" HorizontalAlignment="Center"
                                VerticalAlignment="Stretch" Margin="0,20,0,0" Visibility="{Binding BottomLineVis}"/>
                     <Ellipse Width="11" Height="11" HorizontalAlignment="Center" VerticalAlignment="Top"
                              Margin="0,15,0,0" Style="{StaticResource CardDotOuterStyle}"/>
@@ -45,81 +138,155 @@
                              Margin="0,18,0,0" Style="{StaticResource CardDotInnerStyle}"/>
                 </Grid>
 
-                <!-- 气泡卡片 -->
-                <Grid Grid.Column="2" Margin="4,0,0,0">
-                    <Path Data="M 7,0 L 0,5 L 7,10 Z" Width="7" Height="10"
-                          Fill="{Binding Background, ElementName=CardBorder}"
-                          Stroke="{Binding BorderBrush, ElementName=CardBorder}" StrokeThickness="1"
-                          HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-6,15,0,0"/>
-                    <Border x:Name="CardBorder" Style="{StaticResource CardBorderStyle}" Margin="0,0,0,12">
-                        <StackPanel>
-                            <TextBlock Text="{Binding Title}" TextWrapping="Wrap" TextDecorations="{Binding TitleDecorations}"
-                                       Style="{StaticResource CardTitleStyle}" FontSize="12" LineHeight="18"/>
-                            <StackPanel Margin="0,6,0,0">
-                                <Grid Margin="0,0,0,2">
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                    <TextBlock Text="事项" Foreground="{StaticResource LabelBrush}" FontSize="9.5"/>
-                                    <TextBlock Grid.Column="1" Text="{Binding FieldMatter}" Foreground="{StaticResource TextDimBrush}"
-                                               FontSize="9.5" TextWrapping="Wrap" LineHeight="14"/>
-                                </Grid>
-                                <Grid Margin="0,0,0,2">
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                    <TextBlock Text="时间" Foreground="{StaticResource LabelBrush}" FontSize="9.5"/>
-                                    <TextBlock Grid.Column="1" Text="{Binding FieldTime}" Foreground="{StaticResource TextDimBrush}"
-                                               FontSize="9.5" TextWrapping="Wrap" LineHeight="14"/>
-                                </Grid>
-                                <Grid Margin="0,0,0,2">
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                    <TextBlock Text="地点" Foreground="{StaticResource LabelBrush}" FontSize="9.5"/>
-                                    <TextBlock Grid.Column="1" Text="{Binding FieldPlace}" Foreground="{StaticResource TextDimBrush}"
-                                               FontSize="9.5" TextWrapping="Wrap" LineHeight="14"/>
-                                </Grid>
-                                <Grid Margin="0,0,0,2">
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                    <TextBlock Text="人物" Foreground="{StaticResource LabelBrush}" FontSize="9.5"/>
-                                    <TextBlock Grid.Column="1" Text="{Binding FieldPeople}" Foreground="{StaticResource TextDimBrush}"
-                                               FontSize="9.5" TextWrapping="Wrap" LineHeight="14"/>
-                                </Grid>
-                                <Grid Margin="0,0,0,2">
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                    <TextBlock Text="任务" Foreground="{StaticResource LabelBrush}" FontSize="9.5"/>
-                                    <TextBlock Grid.Column="1" Text="{Binding FieldTask}" Foreground="{StaticResource TextDimBrush}"
-                                               FontSize="9.5" TextWrapping="Wrap" LineHeight="14"/>
-                                </Grid>
-                                <Grid Margin="0,0,0,2">
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                    <TextBlock Text="注意" Foreground="{StaticResource LabelBrush}" FontSize="9.5"/>
-                                    <TextBlock Grid.Column="1" Text="{Binding FieldNote}" Foreground="{StaticResource TextDimBrush}"
-                                               FontSize="9.5" TextWrapping="Wrap" LineHeight="14"/>
-                                </Grid>
-                                <Grid>
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                    <TextBlock Text="其他" Foreground="{StaticResource LabelBrush}" FontSize="9.5"/>
-                                    <TextBlock Grid.Column="1" Text="{Binding FieldOther}" Foreground="{StaticResource TextDimBrush}"
-                                               FontSize="9.5" TextWrapping="Wrap" LineHeight="14"/>
-                                </Grid>
-                            </StackPanel>
-                            <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
-                                <TextBlock Text="{Binding Meta}" Foreground="{Binding Accent}"
-                                           FontSize="10.5" FontWeight="SemiBold"/>
-                                <TextBlock Text="{Binding StatusHint}" Foreground="{StaticResource TextFaintBrush}"
-                                           FontSize="9.5" Margin="8,0,0,0" VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </StackPanel>
-                    </Border>
+                <ContentPresenter Grid.Column="2" Content="{Binding}" ContentTemplate="{StaticResource TaskCardBody}"
+                                  Margin="4,0,0,0"/>
+            </Grid>
+        </DataTemplate>
+
+        <!-- 右侧时间线树：卡片 · 时间线 · 日期/时间 -->
+        <DataTemplate x:Key="TaskTemplateRight">
+            <Grid x:Name="ItemRoot" Background="Transparent" Margin="10,0,10,0"
+                  Opacity="{Binding CardOpacity}"
+                  MouseLeftButtonUp="Item_MouseLeftButtonUp"
+                  MouseRightButtonUp="Item_MouseRightButtonUp">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="22"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <ContentPresenter Grid.Column="0" Content="{Binding}" ContentTemplate="{StaticResource TaskCardBody}"
+                                  Margin="0,0,4,0"/>
+
+                <Grid Grid.Column="1">
+                    <Rectangle Width="2" Fill="{DynamicResource LineBrush}" HorizontalAlignment="Center"
+                               VerticalAlignment="Top" Height="20" Visibility="{Binding TopLineVis}"/>
+                    <Rectangle Width="2" Fill="{DynamicResource LineBrush}" HorizontalAlignment="Center"
+                               VerticalAlignment="Stretch" Margin="0,20,0,0" Visibility="{Binding BottomLineVis}"/>
+                    <Ellipse Width="11" Height="11" HorizontalAlignment="Center" VerticalAlignment="Top"
+                             Margin="0,15,0,0" Style="{StaticResource CardDotOuterStyle}"/>
+                    <Ellipse Width="5" Height="5" HorizontalAlignment="Center" VerticalAlignment="Top"
+                             Margin="0,18,0,0" Style="{StaticResource CardDotInnerStyle}"/>
+                </Grid>
+
+                <ContentPresenter Grid.Column="2" Content="{Binding}" ContentTemplate="{StaticResource TaskDateBlock}"
+                                  Width="{DynamicResource TaskDateColumnWidth}" VerticalAlignment="Top" Margin="8,13,0,0"/>
+            </Grid>
+        </DataTemplate>
+
+        <!-- 中间时间线树：时间线居中，卡片与日期/时间左右交替 -->
+        <DataTemplate x:Key="TaskTemplateCenter">
+            <Grid x:Name="ItemRoot" Background="Transparent" Margin="10,0,10,0"
+                  Opacity="{Binding CardOpacity}"
+                  MouseLeftButtonUp="Item_MouseLeftButtonUp"
+                  MouseRightButtonUp="Item_MouseRightButtonUp">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="22"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <!-- 左侧项：日期在卡片上方（靠中线右对齐） -->
+                <ContentPresenter Grid.Row="0" Grid.Column="0" Content="{Binding}" ContentTemplate="{StaticResource TaskDateBlock}"
+                                  Visibility="{Binding CenterLeftVis}" Width="{DynamicResource TaskDateColumnWidth}"
+                                  HorizontalAlignment="Right" Margin="0,13,8,2"/>
+                <ContentPresenter Grid.Row="1" Grid.Column="0" Content="{Binding}" ContentTemplate="{StaticResource TaskCardBody}"
+                                  Visibility="{Binding CenterLeftVis}" Margin="0,0,4,0"/>
+
+                <!-- 右侧项：日期在卡片上方（靠中线左对齐） -->
+                <ContentPresenter Grid.Row="0" Grid.Column="2" Content="{Binding}" ContentTemplate="{StaticResource TaskDateBlock}"
+                                  Visibility="{Binding CenterRightVis}" Width="{DynamicResource TaskDateColumnWidth}"
+                                  HorizontalAlignment="Left" Margin="8,13,0,2"/>
+                <ContentPresenter Grid.Row="1" Grid.Column="2" Content="{Binding}" ContentTemplate="{StaticResource TaskCardBody}"
+                                  Visibility="{Binding CenterRightVis}" Margin="4,0,0,0"/>
+
+                <!-- 时间线（中线）：日期行的连接线 + 卡片行的连接线/圆点 -->
+                <Rectangle Grid.Row="0" Grid.Column="1" Width="2" Fill="{DynamicResource LineBrush}" HorizontalAlignment="Center"
+                           VerticalAlignment="Stretch" Visibility="{Binding TopLineVis}"/>
+                <Grid Grid.Row="1" Grid.Column="1">
+                    <Rectangle Width="2" Fill="{DynamicResource LineBrush}" HorizontalAlignment="Center"
+                               VerticalAlignment="Top" Height="20" Visibility="{Binding TopLineVis}"/>
+                    <Rectangle Width="2" Fill="{DynamicResource LineBrush}" HorizontalAlignment="Center"
+                               VerticalAlignment="Stretch" Margin="0,20,0,0" Visibility="{Binding BottomLineVis}"/>
+                    <Ellipse Width="11" Height="11" HorizontalAlignment="Center" VerticalAlignment="Top"
+                             Margin="0,15,0,0" Style="{StaticResource CardDotOuterStyle}"/>
+                    <Ellipse Width="5" Height="5" HorizontalAlignment="Center" VerticalAlignment="Top"
+                             Margin="0,18,0,0" Style="{StaticResource CardDotInnerStyle}"/>
                 </Grid>
             </Grid>
+        </DataTemplate>
+
+        <!-- 侧边栏大纲条目：分组标题 / 任务条目二选一 -->
+        <DataTemplate x:Key="OutlineTemplate">
+            <Grid>
+                <Border x:Name="GroupRow" Visibility="Collapsed" Margin="6,6,6,2" Padding="5,3,6,3"
+                        CornerRadius="5" Background="{DynamicResource OutlineGroupBrush}" Cursor="Hand"
+                        MouseLeftButtonUp="OutlineGroup_Click">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="{Binding GroupGlyph}" FontFamily="Segoe MDL2 Assets" FontSize="8"
+                                   Foreground="{DynamicResource TextDimBrush}" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                        <TextBlock Grid.Column="1" Text="{Binding GroupName}" Foreground="{DynamicResource LabelBrush}"
+                                   FontSize="10.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="2" Text="{Binding GroupCount}" Foreground="{DynamicResource TextFaintBrush}"
+                                   FontSize="9.5" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                    </Grid>
+                </Border>
+
+                <Border x:Name="TaskRow" Visibility="Collapsed" Margin="6,1,6,1" Padding="6,4,6,4"
+                        CornerRadius="5" Cursor="Hand" ToolTip="{Binding Detail}"
+                        MouseLeftButtonUp="OutlineTask_Click"
+                        MouseRightButtonUp="OutlineTask_MouseRightButtonUp">
+                    <Border.Style>
+                        <Style TargetType="{x:Type Border}">
+                            <Setter Property="Background" Value="Transparent"/>
+                            <Style.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter Property="Background" Value="{DynamicResource OutlineHoverBrush}"/>
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Ellipse Width="6" Height="6" Fill="{Binding Accent}" VerticalAlignment="Top" Margin="0,5,6,0"/>
+                        <StackPanel Grid.Column="1">
+                            <TextBlock Text="{Binding Title}" Foreground="{DynamicResource TextBrush}" FontSize="11"
+                                       TextDecorations="{Binding TitleDecorations}" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Text="{Binding Meta}" Foreground="{DynamicResource TextFaintBrush}" FontSize="9"
+                                       Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </Grid>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding IsGroup}" Value="True">
+                    <Setter TargetName="GroupRow" Property="Visibility" Value="Visible"/>
+                    <Setter TargetName="TaskRow" Property="Visibility" Value="Collapsed"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsGroup}" Value="False">
+                    <Setter TargetName="GroupRow" Property="Visibility" Value="Collapsed"/>
+                    <Setter TargetName="TaskRow" Property="Visibility" Value="Visible"/>
+                </DataTrigger>
+            </DataTemplate.Triggers>
         </DataTemplate>
     </Window.Resources>
 
     <Grid>
-    <Border x:Name="RootBorder" Margin="14" CornerRadius="14" BorderThickness="1" BorderBrush="#4A5365">
-        <Border.Background>
-            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                <GradientStop Color="#F5222835" Offset="0"/>
-                <GradientStop Color="#F2181C25" Offset="1"/>
-            </LinearGradientBrush>
-        </Border.Background>
+    <Border x:Name="RootBorder" Margin="14" CornerRadius="14" BorderThickness="1" BorderBrush="{DynamicResource RootBorderBrush}"
+            Background="{DynamicResource WindowBackgroundBrush}"
+            SizeChanged="RootBorder_SizeChanged">
         <Border.Effect>
             <DropShadowEffect BlurRadius="16" ShadowDepth="2" Direction="270" Opacity="0.55" Color="#000000"/>
         </Border.Effect>
@@ -131,9 +298,13 @@
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
 
-            <!-- 标题栏（可拖动） -->
-            <Grid Grid.Row="0" Background="Transparent" Margin="16,12,10,4"
+            <!-- 标题栏（可拖动，横跨侧边栏与内容区） -->
+            <Grid Grid.Row="0" Grid.ColumnSpan="2" Background="Transparent" Margin="16,12,10,4"
                   MouseLeftButtonDown="Header_MouseLeftButtonDown">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
@@ -141,42 +312,55 @@
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
-                <Border Width="3" Height="17" CornerRadius="1.5" Background="{StaticResource AccentBrush}"
-                        VerticalAlignment="Center"/>
-                <StackPanel Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
-                    <TextBlock Text="工作备忘" Foreground="{StaticResource TextBrush}" FontSize="14" FontWeight="SemiBold"/>
-                    <TextBlock x:Name="SubTitle" Text="" Foreground="{StaticResource TextFaintBrush}"
-                               FontSize="10" Margin="0,1,0,0"/>
+                <!-- 左上角：侧边栏开关 / 配置 / 明暗快速滑动开关 -->
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="BtnSidebar" Style="{StaticResource TitleIconButton}" Content="&#xE700;"
+                            ToolTip="展开任务大纲（搜索任务）" Click="BtnSidebar_Click"/>
+                    <Button x:Name="BtnSettings" Style="{StaticResource TitleIconButton}" Content="&#xE713;"
+                            ToolTip="配置（目录 / 透明度 / 明暗风格）" Click="BtnSettings_Click" Margin="1,0,0,0"/>
+                    <CheckBox x:Name="ChkQuickTheme" Style="{StaticResource SwitchStyle}" Margin="5,0,0,0"
+                              VerticalAlignment="Center" ToolTip="明暗风格：浅色 / 深色"
+                              Checked="ChkQuickTheme_Changed" Unchecked="ChkQuickTheme_Changed"/>
                 </StackPanel>
-                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top">
-                    <Button x:Name="BtnAdd" Style="{StaticResource IconButton}" Content="&#xE710;"
+                <StackPanel Grid.Column="1" Margin="5,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="工作备忘" Foreground="{DynamicResource TextBrush}" FontSize="14" FontWeight="SemiBold"
+                               TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="SubTitle" Text="" Foreground="{DynamicResource TextFaintBrush}"
+                               FontSize="10" Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="BtnAdd" Style="{StaticResource TitleIconButton}" Content="&#xE710;"
                             ToolTip="添加任务" Click="BtnAdd_Click"/>
-                    <Button x:Name="BtnPin" Style="{StaticResource IconButton}" Content="&#xE718;"
-                            ToolTip="钉住（置顶常驻）" Click="BtnPin_Click" Margin="2,0,0,0"/>
-                    <Button x:Name="BtnRefresh" Style="{StaticResource IconButton}" Content="&#xE72C;"
-                            ToolTip="刷新" Click="BtnRefresh_Click" Margin="2,0,0,0"/>
-                    <Button x:Name="BtnClose" Style="{StaticResource IconButton}" Content="&#xE8BB;"
-                            ToolTip="退出" Click="BtnClose_Click" Margin="2,0,0,0"/>
+                    <Button x:Name="BtnPin" Style="{StaticResource TitleIconButton}" Content="&#xE718;"
+                            ToolTip="钉住（置顶常驻）" Click="BtnPin_Click"/>
+                    <Button x:Name="BtnRefresh" Style="{StaticResource TitleIconButton}" Content="&#xE72C;"
+                            ToolTip="刷新" Click="BtnRefresh_Click"/>
+                    <Button x:Name="BtnMin" Style="{StaticResource TitleIconButton}" Content="&#xE921;"
+                            ToolTip="最小化" Click="BtnMin_Click"/>
+                    <Button x:Name="BtnMax" Style="{StaticResource TitleIconButton}" Content="&#xE922;"
+                            ToolTip="最大化（双击标题栏亦可切换）" Click="BtnMax_Click"/>
+                    <Button x:Name="BtnClose" Style="{StaticResource TitleIconButton}" Content="&#xE8BB;"
+                            ToolTip="退出" Click="BtnClose_Click"/>
                 </StackPanel>
             </Grid>
 
-            <!-- 时间轴内容 -->
-            <Grid Grid.Row="1">
+            <!-- 时间轴内容（始终位于内容列，侧边栏展开时窗口加宽推挤而非遮挡） -->
+            <Grid Grid.Row="1" Grid.Column="1">
                 <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto"
                               HorizontalScrollBarVisibility="Disabled" Padding="0,2,4,0" Focusable="False">
                     <ScrollViewer.Resources>
                         <Style TargetType="{x:Type ScrollBar}" BasedOn="{StaticResource SlimScrollBar}"/>
                     </ScrollViewer.Resources>
-                    <ItemsControl x:Name="Timeline" ItemTemplate="{StaticResource TaskTemplate}" Focusable="False"/>
+                    <ItemsControl x:Name="Timeline" ItemTemplate="{StaticResource TaskTemplateLeft}" Focusable="False"/>
                 </ScrollViewer>
                 <TextBlock x:Name="EmptyHint" Text="近 3 天没有到期任务" Visibility="Collapsed"
-                           Foreground="{StaticResource TextFaintBrush}" FontSize="11.5"
+                           Foreground="{DynamicResource TextFaintBrush}" FontSize="11.5"
                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
             </Grid>
 
             <!-- 撤销条：最近一次误操作可一键恢复 -->
-            <Border x:Name="UndoBar" Grid.Row="2" Visibility="Collapsed" Margin="10,0,10,6"
-                    Background="#22303F4F" BorderBrush="#3D4A5E" BorderThickness="1" CornerRadius="7"
+            <Border x:Name="UndoBar" Grid.Row="2" Grid.Column="1" Visibility="Collapsed" Margin="10,0,10,6"
+                    Background="{DynamicResource UndoBackgroundBrush}" BorderBrush="{DynamicResource UndoBorderBrush}" BorderThickness="1" CornerRadius="7"
                     Padding="9,5,5,5">
                 <Grid>
                     <Grid.ColumnDefinitions>
@@ -184,7 +368,7 @@
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <TextBlock x:Name="UndoText" Foreground="{StaticResource TextDimBrush}" FontSize="10"
+                    <TextBlock x:Name="UndoText" Foreground="{DynamicResource TextDimBrush}" FontSize="10"
                                VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                     <Button Grid.Column="1" x:Name="BtnUndo" Content="撤销" Margin="6,0,2,0"
                             Style="{StaticResource MiniButton}" Click="BtnUndo_Click"/>
@@ -195,29 +379,132 @@
             </Border>
 
             <!-- 底部提示（可拖动）；右侧：显示已完成 / 贴边自动隐藏 两个滑动开关 -->
-            <Grid Grid.Row="3" Margin="16,2,10,8" Background="Transparent"
+            <Grid Grid.Row="3" Grid.Column="1" Margin="16,2,10,8" Background="Transparent"
                   MouseLeftButtonDown="Header_MouseLeftButtonDown">
                 <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="滚轮 · 单击完成 · 右键更多 · 四角缩放"
-                           Foreground="{StaticResource TextFaintBrush}" FontSize="8.5"
-                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,6,0"/>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"
+                <!-- 时间线树三段式滑动开关：左 / 中（左右交替）/ 右 -->
+                <Border x:Name="TimelineSwitchBar" Width="68" Height="20" CornerRadius="10" VerticalAlignment="Center"
+                        Background="{DynamicResource SwitchTrackBrush}" BorderBrush="{DynamicResource SwitchBorderBrush}"
+                        BorderThickness="1" ToolTip="时间线树位置：左 / 中（左右交替）/ 右">
+                    <Grid>
+                        <Border x:Name="TimelineThumb" Width="20" Height="16" CornerRadius="8"
+                                Background="{DynamicResource AccentBrush}" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                Margin="1,0,0,0" IsHitTestVisible="False">
+                            <Border.RenderTransform>
+                                <TranslateTransform x:Name="TimelineThumbOffset" X="0"/>
+                            </Border.RenderTransform>
+                        </Border>
+                        <UniformGrid Columns="3">
+                            <RadioButton x:Name="RbTimelineLeft" Style="{StaticResource SegButton}" Content="左"
+                                         GroupName="TimelineLayout" ToolTip="左侧时间线树（默认）"
+                                         Click="TimelineLayout_Click"/>
+                            <RadioButton x:Name="RbTimelineCenter" Style="{StaticResource SegButton}" Content="中"
+                                         GroupName="TimelineLayout" ToolTip="中间时间线树（左右交替）"
+                                         Click="TimelineLayout_Click"/>
+                            <RadioButton x:Name="RbTimelineRight" Style="{StaticResource SegButton}" Content="右"
+                                         GroupName="TimelineLayout" ToolTip="右侧时间线树"
+                                         Click="TimelineLayout_Click"/>
+                        </UniformGrid>
+                    </Grid>
+                </Border>
+                <TextBlock Grid.Column="1" Text="单击完成 · 右键更多" Foreground="{DynamicResource TextFaintBrush}" FontSize="8.5"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="6,0,6,0"
+                           HorizontalAlignment="Right" ToolTip="滚轮浏览 · 单击完成 · 右键更多 · 四角缩放"/>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center"
                             Background="Transparent">
-                    <TextBlock Text="显示已完成" Foreground="{StaticResource TextFaintBrush}" FontSize="8.5"
+                    <TextBlock Text="显示已完成" Foreground="{DynamicResource TextFaintBrush}" FontSize="8.5"
                                VerticalAlignment="Center" Margin="0,0,5,0"/>
                     <CheckBox x:Name="ChkShowDone" Style="{StaticResource SwitchStyle}"
                               ToolTip="显示已完成的任务（置灰展示、不闪烁）；关闭后已完成项不展示"
                               Checked="ChkShowDone_Changed" Unchecked="ChkShowDone_Changed"/>
-                    <TextBlock Text="贴边隐藏" Foreground="{StaticResource TextFaintBrush}" FontSize="8.5"
+                    <TextBlock Text="贴边隐藏" Foreground="{DynamicResource TextFaintBrush}" FontSize="8.5"
                                VerticalAlignment="Center" Margin="10,0,5,0"/>
                     <CheckBox x:Name="ChkEdgeHide" Style="{StaticResource SwitchStyle}"
                               ToolTip="贴边自动隐藏：拖到屏幕左/右/上边缘后自动收起，鼠标靠近屏幕边缘再弹出"
                               Checked="ChkEdgeHide_Changed" Unchecked="ChkEdgeHide_Changed"/>
                 </StackPanel>
             </Grid>
+
+            <!-- 左侧边栏：默认收缩，由标题栏左上角按钮展开/收起；占独立列（窗口同步加宽），不遮挡任务时间轴 -->
+            <Border x:Name="SidebarPanel" Grid.Row="1" Grid.RowSpan="3" Grid.Column="0" Panel.ZIndex="20"
+                    Visibility="Collapsed" Width="244"
+                    Background="{DynamicResource SidebarBackgroundBrush}" BorderBrush="{DynamicResource SidebarBorderBrush}" BorderThickness="0,0,1,0"
+                    CornerRadius="0,0,0,13">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- 标题：任务大纲 + 一键展开/收起全部分类 + 数量 -->
+                    <Grid Margin="12,10,10,4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="任务大纲" Foreground="{DynamicResource TextBrush}"
+                                   FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        <Button x:Name="BtnOutlineToggleAll" Grid.Column="1" Style="{StaticResource IconButton}"
+                                FontFamily="Segoe MDL2 Assets" FontSize="8" Width="20" Height="20"
+                                Content="&#xE70E;" ToolTip="收起全部分类" Margin="0,0,2,0"
+                                Click="BtnOutlineToggleAll_Click"/>
+                        <TextBlock Grid.Column="2" x:Name="OutlineCount" Text="" Foreground="{DynamicResource TextFaintBrush}"
+                                   FontSize="9.5" VerticalAlignment="Center"/>
+                    </Grid>
+
+                    <!-- 搜索框 -->
+                    <Border Grid.Row="1" Margin="8,0,8,6" Background="{DynamicResource SidebarSearchBackgroundBrush}" BorderBrush="{DynamicResource SidebarSearchBorderBrush}"
+                            BorderThickness="1" CornerRadius="6" Padding="6,0,4,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="&#xE721;" FontFamily="Segoe MDL2 Assets" FontSize="10"
+                                       Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                            <Grid Grid.Column="1">
+                                <TextBox x:Name="OutlineSearch" Background="Transparent" BorderThickness="0"
+                                         Foreground="{DynamicResource TextBrush}" CaretBrush="{DynamicResource TextBrush}"
+                                         SelectionBrush="{DynamicResource SelectionBrush}" FontSize="11" Padding="0,5,0,5"
+                                         TextChanged="OutlineSearch_TextChanged" KeyDown="OutlineSearch_KeyDown"/>
+                                <TextBlock x:Name="SearchPlaceholder" Text="搜索任务（ID / 事项 / 人物…）"
+                                           Foreground="{DynamicResource TextFaintBrush}" FontSize="10.5"
+                                           VerticalAlignment="Center" IsHitTestVisible="False"
+                                           TextTrimming="CharacterEllipsis"/>
+                            </Grid>
+                            <Button Grid.Column="2" x:Name="SearchClear" Style="{StaticResource IconButton}"
+                                    Content="&#xE711;" Width="20" Height="20" FontSize="8"
+                                    Visibility="Collapsed" ToolTip="清空搜索" Click="OutlineSearchClear_Click"/>
+                        </Grid>
+                    </Border>
+
+                    <!-- 大纲列表 -->
+                    <Grid Grid.Row="2">
+                        <ScrollViewer x:Name="OutlineScroller" VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled" Padding="0,0,2,0" Focusable="False">
+                            <ScrollViewer.Resources>
+                                <Style TargetType="{x:Type ScrollBar}" BasedOn="{StaticResource SlimScrollBar}"/>
+                            </ScrollViewer.Resources>
+                            <ItemsControl x:Name="OutlineList" ItemTemplate="{StaticResource OutlineTemplate}" Focusable="False"/>
+                        </ScrollViewer>
+                        <TextBlock x:Name="OutlineEmpty" Text="看板里还没有任务" Visibility="Collapsed"
+                                   Foreground="{DynamicResource TextFaintBrush}" FontSize="11"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Grid>
+
+                    <!-- 底部提示（如点击不在时间轴内的任务时显示） -->
+                    <TextBlock x:Name="OutlineNote" Grid.Row="3" Visibility="Collapsed" Margin="10,4,10,8"
+                               Foreground="{DynamicResource TextFaintBrush}" FontSize="9.5" TextWrapping="Wrap"/>
+                </Grid>
+            </Border>
         </Grid>
     </Border>
         <!-- 四角 + 四边缩放热区：贴在窗口真实外沿（RootBorder 外沿的圆角弧外 14px 阴影不算），

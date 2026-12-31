@@ -4,7 +4,7 @@ using System.Text;
 
 namespace DesktopMemo
 {
-    /// <summary>轻量诊断日志：只记录拖动/缩放的关键事件，写入 %LOCALAPPDATA%\Smart2To\desk_widget_drag.log，便于复现问题时定位。</summary>
+    /// <summary>轻量诊断日志：只记录拖动/缩放的关键事件，写入日志目录（默认 %USERPROFILE%\.smart2do\desk_widget_drag.log，可在配置中修改）。</summary>
     internal static class Diag
     {
         private static readonly object Gate = new object();
@@ -13,7 +13,7 @@ namespace DesktopMemo
         {
             try
             {
-                var dir = TaskBoard.RuntimeDataDir();
+                var dir = AppSettings.CurrentLogDir;
                 Directory.CreateDirectory(dir);
                 var path = Path.Combine(dir, "desk_widget_drag.log");
                 lock (Gate)

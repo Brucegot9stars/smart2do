@@ -59,8 +59,12 @@ namespace DesktopMemo
         public bool? EdgeHide { get; set; }
         /// <summary>是否显示已完成任务（缺省显示，置灰展示）</summary>
         public bool? ShowDone { get; set; }
+        /// <summary>时间线树布局：0 左侧（默认）、1 中间（左右交替）、2 右侧</summary>
+        public int? TimelineLayout { get; set; }
         /// <summary>最近一次被标记完成/废弃的任务，用于撤销恢复：T2|进行中|1726215300000</summary>
         public string LastChange { get; set; }
+        /// <summary>任务级外观覆盖（自定义颜色 / 手动高亮），按任务 ID 保存；未设置的任务按默认规则展示。</summary>
+        public Dictionary<string, TaskStyle> TaskStyles { get; set; }
     }
 
     /// <summary>
@@ -77,13 +81,20 @@ namespace DesktopMemo
         public string BoardPath { get; }
         public string StatePath { get; }
 
-        /// <summary>运行时数据目录：%LOCALAPPDATA%\Smart2To（状态与日志，不写入软件目录或看板目录）。</summary>
+        /// <summary>运行时数据默认目录：%USERPROFILE%\.smart2do（状态、配置与日志，不写入软件目录或看板目录）。</summary>
         public static string RuntimeDataDir()
         {
+            var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (string.IsNullOrEmpty(profile)) profile = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (string.IsNullOrEmpty(profile)) profile = AppContext.BaseDirectory;
+            return Path.Combine(profile, ".smart2do");
+        }
+
+        /// <summary>旧版运行时数据目录：%LOCALAPPDATA%\Smart2To（仅用于首次启动时迁移旧状态与配置）。</summary>
+        public static string LegacyRuntimeDataDir()
+        {
             var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            if (string.IsNullOrEmpty(local)) local = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            if (string.IsNullOrEmpty(local)) local = AppContext.BaseDirectory;
-            return Path.Combine(local, "Smart2To");
+            return string.IsNullOrEmpty(local) ? null : Path.Combine(local, "Smart2To");
         }
 
         public static string DefaultStatePath()
@@ -97,7 +108,7 @@ namespace DesktopMemo
             StatePath = DefaultStatePath();
         }
 
-        /// <summary>指定看板路径；状态文件缺省放在 %LOCALAPPDATA%\Smart2To\widget_state.json（自检可单独指定）。</summary>
+        /// <summary>指定看板路径；状态文件缺省放在 %USERPROFILE%\.smart2do\widget_state.json（自检可单独指定）。</summary>
         public TaskBoard(string boardPath, string statePath = null)
         {
             BoardPath = boardPath;
@@ -421,7 +432,28 @@ namespace DesktopMemo
             }
             catch { /* ignore */ }
 
-            // 兼容旧版：状态文件曾在 <看板目录>\.workbuddy\widget_state.json，读到后迁移到新位置
+            // 兼容旧版：状态文件曾在 %LOCALAPPDATA%\Smart2To\widget_state.json，读到后迁移到新位置
+            // 仅在默认状态路径下迁移，显式指定状态路径（自检 / 隔离预览）时不读取本机旧数据
+            try
+            {
+                if (string.Equals(Path.GetFullPath(StatePath), Path.GetFullPath(DefaultStatePath()), StringComparison.OrdinalIgnoreCase))
+                {
+                    var legacyRuntime = LegacyRuntimeDataDir();
+                    var legacyState = string.IsNullOrEmpty(legacyRuntime) ? null : Path.Combine(legacyRuntime, "widget_state.json");
+                    if (legacyState != null && File.Exists(legacyState))
+                    {
+                        var st = JsonSerializer.Deserialize<WidgetState>(File.ReadAllText(legacyState, Encoding.UTF8), opts);
+                        if (st != null)
+                        {
+                            SaveState(st);
+                            return st;
+                        }
+                    }
+                }
+            }
+            catch { /* ignore */ }
+
+            // 更早版本：状态文件曾在 <看板目录>\.workbuddy\widget_state.json，读到后迁移到新位置
             try
             {
                 var root = Path.GetDirectoryName(BoardPath);

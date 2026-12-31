@@ -84,6 +84,7 @@ namespace DesktopMemo
         private const double EdgeHideDelayMs = 700;   // 鼠标离开后多久自动收起
 
         private bool _showDone = true;         // 是否显示已完成任务（默认显示，置灰）
+        private int _timelineLayout;           // 时间线树布局：0 左（默认）/ 1 中（左右交替）/ 2 右
         private bool _edgeHideEnabled;         // 贴边隐藏开关（默认关）
         private bool _edgeHidden;              // 当前已收起到边缘
         private bool _edgeArmed;               // 收起后鼠标已离开热区，等待再次靠近才弹出（防止立刻弹回）
@@ -122,7 +123,7 @@ namespace DesktopMemo
         }
 
         private readonly TaskBoard _store = new TaskBoard();
-        private readonly SqliteStore _db = new SqliteStore();
+        private SqliteStore _db = new SqliteStore(AppSettings.CurrentDbPath);
         private readonly DispatcherTimer _timer;
         private DateTime _lastBoardWriteUtc = DateTime.MinValue;   // 自己刚写完看板的时间（抑制自身写入触发的重读）
         private string _lastSyncSig = "";                          // 上次同步时看板文件的签名（大小+修改时间）
@@ -143,7 +144,6 @@ namespace DesktopMemo
         {
             public string TaskId;
             public string OldStatus;
-            public string Title;
             public DateTime At;
         }
         private UndoRecord _undo;
@@ -152,7 +152,23 @@ namespace DesktopMemo
         // 即将到期呼吸闪烁：自行驱动 Opacity（比 XAML 触发器可控；悬停时停闪只留高亮）
         private DispatcherTimer _breathTimer;
 
-        private static readonly Brush PinActiveBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0xD6, 0x66));
+        // 左侧任务大纲侧边栏（默认收缩；展开时占独立列并把窗口加宽，内容区不被遮挡）
+        private const double SidebarFullWidth = 244;
+        private const double DefaultMinWidth = 252;
+        private bool _sidebarOpen;
+        private int _sidebarExtraPx;     // 展开侧边栏时额外增加的窗口宽度（物理像素）
+        private int _sidebarShiftPx;     // 展开时为保持内容区位置不动而左移的像素（0 表示向右加宽）
+
+        // 最大化 / 还原（自绘标题栏，最大化到当前显示器工作区，不覆盖任务栏）
+        private bool _maximized;
+        private bool _maximizedSidebarOpen;   // 最大化时侧边栏是否展开（决定 _restoreRectPx 是否含加宽量）
+        private RECT _restoreRectPx;
+        private List<TaskItem> _allTasks = new List<TaskItem>();
+        private readonly HashSet<string> _collapsedGroups = new HashSet<string>(StringComparer.Ordinal);
+        private DispatcherTimer _outlineNoteTimer;
+
+        // 任务级外观覆盖（自定义颜色 / 手动高亮）：随 widget_state.json 持久化，不写入 Markdown 看板
+        private readonly Dictionary<string, TaskStyle> _taskStyles = new Dictionary<string, TaskStyle>(StringComparer.Ordinal);
 
         public MainWindow()
         {
@@ -184,8 +200,54 @@ namespace DesktopMemo
             _edgeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
             _edgeTimer.Tick += (_, __) => TickEdge();
 
+            _outlineNoteTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+            _outlineNoteTimer.Tick += (_, __) =>
+            {
+                _outlineNoteTimer.Stop();
+                if (OutlineNote != null) OutlineNote.Visibility = Visibility.Collapsed;
+            };
+
             // 从任务栏/Alt+Tab 重新激活一个已收起的窗口时，直接弹回，避免"激活了却看不见"
             Activated += (_, __) => { if (_edgeHidden) ShowFromEdge(); };
+
+            // 主题切换（手动设置或跟随系统变化）后重建视图模型，并刷新代码里直接设置的画刷
+            ThemeManager.ThemeChanged += OnThemeChanged;
+        }
+
+        private void OnThemeChanged()
+        {
+            if (!IsLoaded) return;
+            ApplyPinState(save: false);
+            UpdateSidebarButtonColor();
+            SyncQuickThemeSwitch();
+            Refresh();
+        }
+
+        // 标题栏左上角明暗快捷滑动开关：勾选 = 深色，未勾选 = 浅色；程序同步状态时避免回写
+        private bool _syncingThemeSwitch;
+
+        private void SyncQuickThemeSwitch()
+        {
+            if (ChkQuickTheme == null) return;
+            _syncingThemeSwitch = true;
+            try
+            {
+                ChkQuickTheme.IsChecked = !ThemeManager.IsLight;
+                ChkQuickTheme.ToolTip = ThemeManager.IsLight
+                    ? "明暗风格：当前浅色，点击切换为深色"
+                    : "明暗风格：当前深色，点击切换为浅色";
+            }
+            finally { _syncingThemeSwitch = false; }
+        }
+
+        private void ChkQuickTheme_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_syncingThemeSwitch || !IsLoaded) return;
+            var target = ChkQuickTheme.IsChecked == true ? AppSettings.ThemeDark : AppSettings.ThemeLight;
+            AppSettings.SaveTheme(target);
+            ThemeManager.Apply(AppSettings.CurrentTheme);   // 触发 ThemeChanged → 同步开关/刷新界面
+            Diag.Log($"quick-theme theme={AppSettings.CurrentTheme}");
+            SyncQuickThemeSwitch();
         }
 
         protected override void OnSourceInitialized(EventArgs e)
@@ -203,8 +265,10 @@ namespace DesktopMemo
             {
                 if (msg == WM_NCLBUTTONDBLCLK)
                 {
-                    // 双击标题栏不最大化（无边框便签固定尺寸）
+                    // 双击标题栏：在最大化 / 还原之间切换（延后到消息返回后执行，避免在窗口过程里重入移动窗口）
                     handled = true;
+                    if (!IsModalBusy)
+                        Dispatcher.BeginInvoke(new Action(() => ToggleMaximize()), DispatcherPriority.Input);
                     return IntPtr.Zero;
                 }
                 if (msg == WM_ENTERSIZEMOVE)
@@ -245,6 +309,11 @@ namespace DesktopMemo
             _showDone = st.ShowDone ?? true;
             ChkShowDone.IsChecked = _showDone;
 
+            // 时间线树布局：默认左侧；恢复后同步三段式滑动开关位置与模板
+            _timelineLayout = NormalizeTimelineLayout(st.TimelineLayout);
+            SyncTimelineLayoutUi(animate: false);
+            ApplyTimelineLayoutTemplate();
+
             // 贴边隐藏开关：默认关闭；打开后若窗口已在边缘则进入停靠
             _edgeHideEnabled = st.EdgeHide ?? false;
             ChkEdgeHide.IsChecked = _edgeHideEnabled;
@@ -253,6 +322,25 @@ namespace DesktopMemo
                 _edgeTimer.Start();
                 DockIfAtEdge();
             }
+
+            // 任务外观覆盖（颜色 / 高亮）
+            _taskStyles.Clear();
+            if (st.TaskStyles != null)
+            {
+                foreach (var kv in st.TaskStyles)
+                {
+                    if (string.IsNullOrEmpty(kv.Key) || kv.Value == null) continue;
+                    var color = TaskStylePalette.NormalizeColor(kv.Value.Color);
+                    if (color == null && !kv.Value.Highlight.HasValue) continue;
+                    _taskStyles[kv.Key] = new TaskStyle { Color = color, Highlight = kv.Value.Highlight };
+                }
+            }
+
+            // 应用窗口透明度（设置项，40%–100%）
+            RootBorder.Opacity = AppSettings.CurrentOpacityFactor;
+
+            // 同步标题栏明暗滑动开关到当前生效主题
+            SyncQuickThemeSwitch();
 
             var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220))
             {
@@ -305,6 +393,7 @@ namespace DesktopMemo
 
         private void Window_Closing(object sender, System.ComponentModel.CancelEventArgs e)
         {
+            ThemeManager.ThemeChanged -= OnThemeChanged;
             SaveState();
         }
 
@@ -320,25 +409,35 @@ namespace DesktopMemo
                 hasPx = true;
             }
             double scale = DpiScale();
+            // 最大化时保存还原后的普通窗口矩形，而不是铺满工作区的矩形
+            bool hasSidebarExtra = _sidebarOpen;
+            if (_maximized && _restoreRectPx.Right > _restoreRectPx.Left)
+            {
+                r = _restoreRectPx;
+                hasPx = true;
+                hasSidebarExtra = _maximizedSidebarOpen;
+            }
+            // 侧边栏加宽量不进入持久化状态：保存「收起侧边栏状态」下的窗口位置与宽度
+            if (hasPx && hasSidebarExtra && (_sidebarExtraPx > 0 || _sidebarShiftPx > 0))
+            {
+                int baseWidth = (r.Right - r.Left) - _sidebarExtraPx;
+                r.Left += _sidebarShiftPx;
+                r.Right = r.Left + baseWidth;
+            }
             _store.UpdateState(s =>
             {
                 if (hasPx)
                 {
+                    double inv = 1.0 / scale;
                     s.PX = r.Left; s.PY = r.Top;
                     s.PW = r.Right - r.Left; s.PH = r.Bottom - r.Top;
-                }
-                if (_edgeHidden && hasPx)
-                {
-                    s.X = r.Left / scale; s.Y = r.Top / scale;
-                    s.W = (r.Right - r.Left) / scale; s.H = (r.Bottom - r.Top) / scale;
-                }
-                else
-                {
-                    s.X = Left; s.Y = Top; s.W = Width; s.H = Height;
+                    s.X = r.Left * inv; s.Y = r.Top * inv;
+                    s.W = (r.Right - r.Left) * inv; s.H = (r.Bottom - r.Top) * inv;
                 }
                 s.Pinned = _pinned;
                 s.EdgeHide = _edgeHideEnabled;
                 s.ShowDone = _showDone;
+                s.TimelineLayout = _timelineLayout;
             });
         }
 
@@ -369,13 +468,26 @@ namespace DesktopMemo
             return true;
         }
 
+        /// <summary>窗口所在显示器的工作区（排除任务栏），最大化用。</summary>
+        private bool TryGetMonitorWorkRect(out RECT work)
+        {
+            work = default;
+            if (_hwnd == IntPtr.Zero) return false;
+            var hMon = MonitorFromWindow(_hwnd, MONITOR_DEFAULTTONEAREST);
+            if (hMon == IntPtr.Zero) return false;
+            var mi = new MONITORINFO { cbSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(MONITORINFO)) };
+            if (!GetMonitorInfo(hMon, ref mi)) return false;
+            work = mi.rcWork;
+            return true;
+        }
+
         // ------------------------------------------------------------ 钉住
 
         private void ApplyPinState(bool save)
         {
             _topmostBoost = false;
             Topmost = _pinned;
-            BtnPin.Foreground = _pinned ? PinActiveBrush : (Brush)FindResource("TextDimBrush");
+            BtnPin.Foreground = _pinned ? (Brush)FindResource("AccentBrush") : (Brush)FindResource("TextDimBrush");
             BtnPin.ToolTip = _pinned
                 ? "已置顶：始终显示在最前（点击取消置顶，变为普通窗口）"
                 : "置顶显示（点击钉住，始终在最前）";
@@ -405,10 +517,12 @@ namespace DesktopMemo
             {
                 var md = _store.ReadBoardTasks();
                 if (md.Count != dbTasks.Count) return true;
-                for (int i = 0; i < md.Count; i++)
+                var map = new Dictionary<string, TaskItem>(StringComparer.Ordinal);
+                foreach (var t in dbTasks) map[t.Id] = t;
+                foreach (var a in md)
                 {
-                    var a = md[i]; var b = dbTasks[i];
-                    if (a.Id != b.Id || a.Status != b.Status || a.Desc != b.Desc || a.DueText != b.DueText) return true;
+                    if (!map.TryGetValue(a.Id, out var b)) return true;
+                    if (a.Status != b.Status || a.Desc != b.Desc || a.DueText != b.DueText) return true;
                 }
             }
             catch { }
@@ -530,6 +644,35 @@ namespace DesktopMemo
             Refresh();
         }
 
+        /// <summary>读出看板全部任务（SQLite 优先，不可用时回退 Markdown），Delta 按 now 计算。</summary>
+        private List<TaskItem> ReadAllTasks(DateTime now)
+        {
+            List<TaskItem> all;
+            if (UseSqlite())
+            {
+                all = _db.ReadBoardTasks(now);
+                if (_db.LastError != null) all = _store.ReadBoardTasks();
+            }
+            else
+            {
+                all = _store.ReadBoardTasks();
+            }
+            for (int i = 0; i < all.Count; i++)
+            {
+                if (all[i].Due.HasValue) all[i].Delta = all[i].Due.Value - now;
+            }
+            return all;
+        }
+
+        /// <summary>时间轴可见任务：状态为进行中/待确认/已完成，且 3 天内到期或已逾期，按截止升序。</summary>
+        private static List<TaskItem> SelectVisibleTasks(List<TaskItem> all, int windowDays = 3)
+        {
+            return all.Where(t => t.Status == "进行中" || t.Status == "待确认" || t.Status == "已完成")
+                      .Where(t => t.Due != null && (t.Delta.TotalSeconds < 0 || t.Delta <= TimeSpan.FromDays(windowDays)))
+                      .OrderBy(t => t.Due)
+                      .ToList();
+        }
+
         private void Refresh()
         {
             var now = DateTime.Now;
@@ -538,52 +681,66 @@ namespace DesktopMemo
             _dbSyncChecked = true;
 
             // 数据源：SQLite；数据库不可用时回退到 Markdown
-            List<TaskItem> tasks;
-            if (UseSqlite())
-            {
-                tasks = _db.VisibleTasks(now, 3);
-                if (_db.LastError != null) tasks = _store.VisibleTasks(now, 3);   // 读失败回退 MD
-            }
-            else
-            {
-                tasks = _store.VisibleTasks(now, 3);
-            }
+            var allTasks = ReadAllTasks(now);
+            var tasks = SelectVisibleTasks(allTasks);
+
             // 二次核对：如果同步/读取时发现库状态与 Markdown 不一致（例如上一次同步因临时锁失败），以 Markdown 为准再同步一次
-            if (UseSqlite() && _db.LastError == null && NeedsMdWinsResync(tasks))
+            if (UseSqlite() && _db.LastError == null && NeedsMdWinsResync(allTasks))
             {
                 _lastSyncSig = "";
                 SyncBoardToDb();
-                if (UseSqlite() && _db.LastError == null) tasks = _db.VisibleTasks(now, 3);
+                if (UseSqlite() && _db.LastError == null)
+                {
+                    allTasks = ReadAllTasks(now);
+                    tasks = SelectVisibleTasks(allTasks);
+                }
             }
             if (!_showDone) tasks = tasks.Where(t => t.Status != "已完成").ToList();
             var vms = new List<TaskVm>();
             for (int i = 0; i < tasks.Count; i++)
             {
-                vms.Add(TaskVm.From(tasks[i], i == 0, i == tasks.Count - 1));
+                vms.Add(TaskVm.From(tasks[i], i == 0, i == tasks.Count - 1, StyleFor(tasks[i].Id),
+                    _timelineLayout, i % 2 == 0));
             }
             Timeline.ItemsSource = vms;
             EmptyHint.Visibility = vms.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
-            _hasDueSoon = false;
-            for (int i = 0; i < vms.Count; i++) if (vms[i].IsDueSoon) { _hasDueSoon = true; break; }
+            _hasHighlight = false;
+            for (int i = 0; i < vms.Count; i++) if (vms[i].IsHighlighted) { _hasHighlight = true; break; }
 
             int active = 0;
             for (int i = 0; i < vms.Count; i++) if (!vms[i].IsCompleted) active++;
             var cn = "日一二三四五六"[(int)now.DayOfWeek];
             string hint = vms.Count == 0 ? "无临期任务" : (active == 0 ? "均已完成" : $"{active} 项临期");
             SubTitle.Text = $"{now.Month}月{now.Day}日 周{cn} · {hint}";
+
+            UpdateOutline(allTasks, now);
         }
 
-        // ------------------------------------------------------------ 即将到期呼吸闪烁
+        // ------------------------------------------------------------ 高亮呼吸（按时间自动 / 右键手动）
 
         private double _breathPhase;
         private static readonly double BreathMin = 0.62;   // 最低不透明度
-        private bool _hasDueSoon;                          // 当前有无即将到期项，没有就让计时器空转退出
+        private bool _hasHighlight;                        // 当前有无需要呼吸的项，没有就让计时器空转退出
 
         private void TickBreath()
         {
             // 原生拖动/缩放期间不刷新透明度：分层窗口每次改透明度都要整窗重绘，会拖慢拖动
-            if (!_hasDueSoon || _nativeMoving || _resizing || !IsVisible) return;
+            if (_nativeMoving || _resizing || !IsVisible) return;
+
+            var items = Timeline.ItemsSource as List<TaskVm>;
+            if (items == null) return;
+
+            if (!_hasHighlight)
+            {
+                // 没有任何高亮项时把残留的呼吸透明度复位（例如刚关闭手动高亮）
+                foreach (var vm in items)
+                {
+                    var c = Timeline.ItemContainerGenerator.ContainerFromItem(vm) as FrameworkElement;
+                    if (c != null && c.Opacity < 0.999) c.Opacity = 1.0;
+                }
+                return;
+            }
 
             _breathPhase += 0.06 / 1.1;              // 周期 ~2.2s（1.1s 单程）
             if (_breathPhase >= 2) _breathPhase -= 2;
@@ -591,19 +748,76 @@ namespace DesktopMemo
             double wave = 0.5 * (1 - Math.Cos(Math.PI * _breathPhase));
             double opacity = BreathMin + (1 - BreathMin) * wave;
 
-            var items = Timeline.ItemsSource as List<TaskVm>;
-            if (items == null) return;
             foreach (var vm in items)
             {
                 var container = Timeline.ItemContainerGenerator.ContainerFromItem(vm) as FrameworkElement;
                 if (container == null) continue;
-                double target = vm.IsDueSoon && !container.IsMouseOver ? opacity : 1.0;
+                double target = vm.IsHighlighted && !container.IsMouseOver ? opacity : 1.0;
                 // 差值太小就不写，避免每 60ms 触发一次分层窗口重绘
                 if (Math.Abs(container.Opacity - target) > 0.01) container.Opacity = target;
             }
         }
 
         // ------------------------------------------------------------ 贴边自动隐藏
+
+        /// <summary>时间线树布局规范化：仅 0 左 / 1 中 / 2 右，其它值回退 0（左侧，默认）。</summary>
+        private static int NormalizeTimelineLayout(int? v)
+        {
+            return v == 1 || v == 2 ? v.Value : 0;
+        }
+
+        /// <summary>三段式滑动开关点击：切到对应时间线布局（立即生效并保存）。</summary>
+        private void TimelineLayout_Click(object sender, RoutedEventArgs e)
+        {
+            int layout = ReferenceEquals(sender, RbTimelineCenter) ? 1 : (ReferenceEquals(sender, RbTimelineRight) ? 2 : 0);
+            SetTimelineLayout(layout, save: true);
+        }
+
+        private void SetTimelineLayout(int layout, bool save)
+        {
+            layout = NormalizeTimelineLayout(layout);
+            bool changed = layout != _timelineLayout;
+            _timelineLayout = layout;
+            SyncTimelineLayoutUi(animate: changed);
+            ApplyTimelineLayoutTemplate();
+            if (changed && save)
+            {
+                SaveState();
+                Refresh();
+                Diag.Log($"timeline-layout={_timelineLayout}");
+            }
+        }
+
+        /// <summary>同步三段式滑动开关的选中项与滑块位置。</summary>
+        private void SyncTimelineLayoutUi(bool animate)
+        {
+            if (RbTimelineLeft == null) return;
+            RbTimelineLeft.IsChecked = _timelineLayout == 0;
+            RbTimelineCenter.IsChecked = _timelineLayout == 1;
+            RbTimelineRight.IsChecked = _timelineLayout == 2;
+            if (TimelineThumbOffset == null) return;
+            double target = _timelineLayout * 22;
+            if (!animate)
+            {
+                TimelineThumbOffset.BeginAnimation(TranslateTransform.XProperty, null);
+                TimelineThumbOffset.X = target;
+            }
+            else
+            {
+                TimelineThumbOffset.BeginAnimation(TranslateTransform.XProperty,
+                    new DoubleAnimation(target, TimeSpan.FromMilliseconds(150))
+                    {
+                        EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+                    });
+            }
+        }
+
+        private void ApplyTimelineLayoutTemplate()
+        {
+            if (Timeline == null) return;
+            string key = _timelineLayout == 1 ? "TaskTemplateCenter" : (_timelineLayout == 2 ? "TaskTemplateRight" : "TaskTemplateLeft");
+            Timeline.ItemTemplate = (DataTemplate)FindResource(key);
+        }
 
         private void ChkShowDone_Changed(object sender, RoutedEventArgs e)
         {
@@ -650,6 +864,7 @@ namespace DesktopMemo
         private void DockIfAtEdge()
         {
             if (!_edgeHideEnabled || _edgeHidden) return;
+            if (_maximized) { _edgeDocked = false; return; }
             if (!TryGetDockEdge(out var side, out var aligned))
             {
                 _edgeDocked = false;
@@ -808,11 +1023,41 @@ namespace DesktopMemo
             if (e.ChangedButton != MouseButton.Left) return;
             // 注意：不能因 ClickCount>1 直接 return。同一位置连点两下（或点一下再马上拖）时
             // WPF 会把第二次按下标成 ClickCount=2，早退会把这次拖动吃掉，表现就是「点了拖不动，
-            // 停一会儿才拖得动」。双击标题栏也不会最大化：WM_NCLBUTTONDBLCLK 已在 WndProc 里吞掉。
+            // 停一会儿才拖得动」。双击切换最大化由 WM_NCLBUTTONDBLCLK 处理。
             if (IsModalBusy) { e.Handled = true; return; }
             if (_edgeHidden) { e.Handled = true; return; }          // 收起态不拖，鼠标靠近会自动弹出
             if (e.OriginalSource is DependencyObject src && IsInsideButton(src)) return;
             if (_hwnd == IntPtr.Zero) return;
+
+            // 最大化状态下按住标题栏拖动：先还原成普通窗口，再以光标相对位置继续拖动
+            if (_maximized)
+            {
+                RECT cur = default, restore = _restoreRectPx;
+                if (TryGetWindowPx(out cur) && restore.Right > restore.Left)
+                {
+                    var (cx, cy) = GetCursorScreenPos();
+                    int rw = restore.Right - restore.Left, rh = restore.Bottom - restore.Top;
+                    double ratioX = cur.Right > cur.Left
+                        ? Math.Max(0, Math.Min(1, (cx - cur.Left) / (double)(cur.Right - cur.Left)))
+                        : 0.5;
+                    var (vl, vt, vw, vh) = GetVirtualScreenPx();
+                    int nl = (int)Math.Round(cx - ratioX * rw);
+                    int nt = restore.Top;
+                    nl = Math.Min(Math.Max(nl, vl), Math.Max(vl, vl + vw - rw));
+                    nt = Math.Min(Math.Max(nt, vt), Math.Max(vt, vt + vh - rh));
+                    RestoreFromMaximized();
+                    if (TryGetWindowPx(out cur))
+                    {
+                        int w = cur.Right - cur.Left, h = cur.Bottom - cur.Top;
+                        nl = Math.Min(Math.Max(nl, vl), Math.Max(vl, vl + vw - w));
+                        SetWindowPxRect(nl, nt, w, h);
+                    }
+                }
+                else
+                {
+                    RestoreFromMaximized();
+                }
+            }
 
             // 缩放可能残留状态或鼠标捕获（例如松开事件丢失、在别处松开）：先复位，避免之后的移动被当成缩放拉回原位
             if (_resizing || _activeGrip != null) ResetResize();
@@ -866,6 +1111,52 @@ namespace DesktopMemo
             try { return Environment.UserName ?? ""; } catch { return ""; }
         }
 
+        // ------------------------------------------------------------ 配置（数据库工作目录 / 日志目录）
+
+        private void BtnSettings_Click(object sender, RoutedEventArgs e)
+        {
+            if (IsModalBusy) return;
+            IsModalBusy = true;
+            try
+            {
+                var dlg = new SettingsDialog { Owner = this };
+                if (dlg.ShowDialog() == true)
+                {
+                    ApplySettings(dlg.DbDirValue, dlg.LogDirValue, dlg.OpacityPercentValue, dlg.ThemeValue,
+                        dlg.FontFamilyValue, dlg.TitleFontFamilyValue, dlg.ContentFontFamilyValue,
+                        dlg.ContentFontSizeValue, dlg.TitleFontSizeValue, dlg.SplitTypographyValue, dlg.TitleBoldValue);
+                }
+            }
+            finally
+            {
+                IsModalBusy = false;
+            }
+        }
+
+        /// <summary>
+        /// 保存配置并立即生效：数据库目录变化时重建连接并重新同步；日志目录 Diag/崩溃日志每次写入时实时读取；
+        /// 明暗风格、窗口透明度与字体字号立即应用到界面。
+        /// </summary>
+        private void ApplySettings(string dbDir, string logDir, double opacityPercent, string theme,
+            string fontFamily, string titleFontFamily, string contentFontFamily,
+            double contentFontSize, double titleFontSize, bool splitTypography, bool titleBold)
+        {
+            var oldDbPath = AppSettings.CurrentDbPath;
+            AppSettings.Save(dbDir, logDir, opacityPercent, theme,
+                fontFamily, titleFontFamily, contentFontFamily, contentFontSize, titleFontSize, splitTypography, titleBold);
+            if (!string.Equals(oldDbPath, AppSettings.CurrentDbPath, StringComparison.OrdinalIgnoreCase))
+            {
+                _db = new SqliteStore(AppSettings.CurrentDbPath);
+                _dbSyncChecked = false;
+                _lastSyncSig = "";
+            }
+            RootBorder.Opacity = AppSettings.CurrentOpacityFactor;
+            Typography.Apply();                              // 字体 / 字号 / 标题加粗
+            ThemeManager.Apply(AppSettings.CurrentTheme);   // 触发 ThemeChanged → 重新取色刷新
+            Diag.Log($"settings-changed db={AppSettings.CurrentDbPath} log={AppSettings.CurrentLogDir} opacity={AppSettings.CurrentOpacityPercent:0} theme={AppSettings.CurrentTheme} font={AppSettings.CurrentFontFamily} split={AppSettings.CurrentSplitTypography} titleSize={AppSettings.CurrentTitleFontSize:0.#} contentSize={AppSettings.CurrentContentFontSize:0.#} bold={AppSettings.CurrentTitleBold}");
+            Refresh();
+        }
+
         private void BtnAdd_Click(object sender, RoutedEventArgs e)
         {
             if (IsModalBusy) return;
@@ -904,6 +1195,69 @@ namespace DesktopMemo
             Close();
         }
 
+        // ------------------------------------------------------------ 最小化 / 最大化 / 还原
+
+        private void BtnMin_Click(object sender, RoutedEventArgs e)
+        {
+            try { WindowState = WindowState.Minimized; } catch { }
+        }
+
+        private void BtnMax_Click(object sender, RoutedEventArgs e) => ToggleMaximize();
+
+        private void ToggleMaximize()
+        {
+            if (_maximized) RestoreFromMaximized();
+            else MaximizeWindow();
+        }
+
+        /// <summary>最大化到当前显示器工作区（不覆盖任务栏）：记住普通矩形，去掉外扩阴影与圆角。</summary>
+        private void MaximizeWindow()
+        {
+            if (_maximized || _hwnd == IntPtr.Zero) return;
+            if (!TryGetWindowPx(out var r)) return;
+            if (!TryGetMonitorWorkRect(out var work)) return;
+            if (_edgeHidden) ShowFromEdge();
+            _edgeDocked = false;
+            _restoreRectPx = r;
+            _maximizedSidebarOpen = _sidebarOpen;
+            _maximized = true;
+            RootBorder.Margin = new Thickness(0);
+            RootBorder.CornerRadius = new CornerRadius(0);
+            MinWidth = DefaultMinWidth;
+            SetWindowPxRect(work.Left, work.Top, work.Right - work.Left, work.Bottom - work.Top);
+            UpdateMaxButton();
+            SaveState();
+            Diag.Log($"maximize rect=({work.Left},{work.Top},{work.Right - work.Left}x{work.Bottom - work.Top})");
+        }
+
+        /// <summary>还原到最大化前的窗口位置与大小；最大化期间若切换过侧边栏，还原后补齐对应宽度。</summary>
+        private void RestoreFromMaximized()
+        {
+            if (!_maximized) return;
+            _maximized = false;
+            RootBorder.Margin = new Thickness(14);
+            RootBorder.CornerRadius = new CornerRadius(14);
+            if (_hwnd != IntPtr.Zero && _restoreRectPx.Right > _restoreRectPx.Left)
+                SetWindowPxRect(_restoreRectPx);
+            MinWidth = _sidebarOpen ? DefaultMinWidth + SidebarFullWidth : DefaultMinWidth;
+            UpdateMaxButton();
+            bool openNow = _sidebarOpen;
+            if (openNow != _maximizedSidebarOpen)
+            {
+                if (openNow) { _sidebarExtraPx = 0; _sidebarShiftPx = 0; ExpandWindowForSidebar(); }
+                else CollapseWindowForSidebar();
+            }
+            SaveState();
+            Diag.Log($"restore rect=({_restoreRectPx.Left},{_restoreRectPx.Top},{_restoreRectPx.Right - _restoreRectPx.Left}x{_restoreRectPx.Bottom - _restoreRectPx.Top})");
+        }
+
+        private void UpdateMaxButton()
+        {
+            if (BtnMax == null) return;
+            BtnMax.Content = _maximized ? "\uE923" : "\uE922";
+            BtnMax.ToolTip = _maximized ? "向下还原（双击标题栏亦可切换）" : "最大化（双击标题栏亦可切换）";
+        }
+
         // ------------------------------------------------------------ 缩放（四角 + 四边）
 
         private void GripTL_MouseLeftButtonDown(object sender, MouseButtonEventArgs e) => BeginResize(GripTL, true, true, false, false, e);
@@ -917,6 +1271,7 @@ namespace DesktopMemo
 
         private void BeginResize(FrameworkElement grip, bool left, bool top, bool right, bool bottom, MouseButtonEventArgs e)
         {
+            if (_maximized) { e.Handled = true; return; }   // 最大化时不可手动缩放
             if (!TryGetWindowPx(out var r)) return;
             _resizing = true;
             _resizeLeft = left;
@@ -1000,6 +1355,249 @@ namespace DesktopMemo
             SaveState();
         }
 
+        // ------------------------------------------------------------ 左侧边栏：任务大纲 + 搜索
+
+        /// <summary>窗口宽度变化时同步侧边栏宽度：常规保持 244；仅当窗口极窄时收缩，避免内容列被压没。</summary>
+        private void RootBorder_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            if (SidebarPanel == null) return;
+            SidebarPanel.Width = Math.Max(140, Math.Min(SidebarFullWidth, e.NewSize.Width - 170));
+        }
+
+        /// <summary>
+        /// 展开侧边栏前加宽窗口：优先向右扩展（窗口左上角不动，标题栏 ☰ 按钮留在原处，
+        /// 便于再次单击直接一键收起）；右侧空间不够再向左扩展，仍不够则取空间较大的一侧。
+        /// </summary>
+        private void ExpandWindowForSidebar()
+        {
+            if (_maximized) return;   // 最大化时窗口已铺满工作区，无需再借宽度
+            _sidebarExtraPx = 0;
+            _sidebarShiftPx = 0;
+            MinWidth = DefaultMinWidth + SidebarFullWidth;
+            if (_hwnd == IntPtr.Zero || !TryGetWindowPx(out var r)) return;
+
+            double scale = DpiScale();
+            int extraPx = (int)Math.Round(SidebarFullWidth * scale);
+            int shiftPx = 0, addPx = extraPx;
+            if (TryGetMonitorRect(out var mon))
+            {
+                int availLeft = Math.Max(0, r.Left - mon.Left);
+                int availRight = Math.Max(0, mon.Right - r.Right);
+                if (availRight >= extraPx) { shiftPx = 0; addPx = extraPx; }          // 优先右扩：按钮不动
+                else if (availLeft >= extraPx) { shiftPx = extraPx; addPx = extraPx; } // 右侧不够才左扩
+                else if (availRight >= availLeft) { shiftPx = 0; addPx = availRight; }
+                else { shiftPx = availLeft; addPx = availLeft; }
+            }
+            if (addPx <= 0) return;
+            _sidebarExtraPx = addPx;
+            _sidebarShiftPx = shiftPx;
+            SetWindowPxRect(r.Left - shiftPx, r.Top, r.Right - r.Left + addPx, r.Bottom - r.Top);
+        }
+
+        /// <summary>收起侧边栏后还原窗口宽度与位置（撤销展开时的加宽/左移）。</summary>
+        private void CollapseWindowForSidebar()
+        {
+            if (_maximized) return;   // 最大化状态下收起侧边栏不改窗口尺寸，还原时统一处理
+            int addPx = _sidebarExtraPx, shiftPx = _sidebarShiftPx;
+            _sidebarExtraPx = 0;
+            _sidebarShiftPx = 0;
+            if (_hwnd != IntPtr.Zero && TryGetWindowPx(out var r) && addPx > 0)
+            {
+                int minPx = (int)Math.Ceiling(DefaultMinWidth * DpiScale());
+                int w = Math.Max(minPx, (r.Right - r.Left) - addPx);
+                SetWindowPxRect(r.Left + shiftPx, r.Top, w, r.Bottom - r.Top);
+            }
+            MinWidth = DefaultMinWidth;
+        }
+
+        private void UpdateSidebarButtonColor()
+        {
+            if (BtnSidebar == null) return;
+            BtnSidebar.Foreground = _sidebarOpen ? (Brush)FindResource("AccentBrush") : (Brush)FindResource("TextDimBrush");
+            BtnSidebar.Content = _sidebarOpen ? "\uE76B" : "\uE700";
+            BtnSidebar.ToolTip = _sidebarOpen ? "收起任务大纲" : "展开任务大纲（搜索任务）";
+        }
+
+        private void BtnSidebar_Click(object sender, RoutedEventArgs e) => SetSidebarOpen(!_sidebarOpen);
+
+        private void SetSidebarOpen(bool open)
+        {
+            if (_sidebarOpen == open) return;
+            _sidebarOpen = open;
+            if (open)
+            {
+                ExpandWindowForSidebar();
+                SidebarPanel.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                SidebarPanel.Visibility = Visibility.Collapsed;
+                CollapseWindowForSidebar();
+            }
+            UpdateSidebarButtonColor();
+            if (open)
+            {
+                HideOutlineNote();
+                UpdateOutline(_allTasks, DateTime.Now);
+                var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(140))
+                {
+                    EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+                };
+                SidebarPanel.BeginAnimation(OpacityProperty, fade);
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    try { OutlineSearch.Focus(); Keyboard.Focus(OutlineSearch); } catch { }
+                }), DispatcherPriority.Input);
+            }
+            else
+            {
+                try { if (OutlineSearch.Text.Length > 0) OutlineSearch.Clear(); } catch { }
+            }
+        }
+
+        private void OutlineSearch_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (OutlineList == null) return;
+            var q = OutlineSearch.Text ?? "";
+            SearchPlaceholder.Visibility = q.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+            SearchClear.Visibility = q.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            UpdateOutline(_allTasks, DateTime.Now);
+        }
+
+        private void OutlineSearch_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Escape)
+            {
+                if (!string.IsNullOrEmpty(OutlineSearch.Text)) OutlineSearch.Clear();
+                else SetSidebarOpen(false);
+                e.Handled = true;
+            }
+        }
+
+        private void OutlineSearchClear_Click(object sender, RoutedEventArgs e)
+        {
+            OutlineSearch.Clear();
+            try { OutlineSearch.Focus(); } catch { }
+        }
+
+        /// <summary>按当前搜索词重建大纲列表（分组 + 任务）。</summary>
+        private void UpdateOutline(List<TaskItem> allTasks, DateTime now)
+        {
+            _allTasks = allTasks ?? new List<TaskItem>();
+            if (OutlineList == null) return;
+            string q = (OutlineSearch?.Text ?? "").Trim();
+            var items = OutlineBuilder.Build(_allTasks, q, _collapsedGroups, now, _taskStyles);
+            OutlineList.ItemsSource = items;
+            OutlineEmpty.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            OutlineEmpty.Text = q.Length > 0 ? "没有匹配的任务" : "看板里还没有任务";
+            int matched = 0;
+            for (int i = 0; i < items.Count; i++) if (!items[i].IsGroup) matched++;
+            OutlineCount.Text = q.Length > 0 ? $"{matched}/{_allTasks.Count}" : _allTasks.Count.ToString();
+            UpdateOutlineToggleAllButton();
+        }
+
+        /// <summary>点击分组标题：展开 / 收起该分组。</summary>
+        private void OutlineGroup_Click(object sender, MouseButtonEventArgs e)
+        {
+            if (!(sender is FrameworkElement fe) || !(fe.DataContext is OutlineItem it) || !it.IsGroup) return;
+            if (!string.IsNullOrEmpty(it.GroupKey))
+            {
+                if (!_collapsedGroups.Remove(it.GroupKey)) _collapsedGroups.Add(it.GroupKey);
+                UpdateOutline(_allTasks, DateTime.Now);
+            }
+            e.Handled = true;
+        }
+
+        /// <summary>侧边栏大纲分类的一键展开 / 收起：全部收起时一键展开全部，否则一键收起全部。</summary>
+        private void BtnOutlineToggleAll_Click(object sender, RoutedEventArgs e)
+        {
+            var keys = new HashSet<string>(StringComparer.Ordinal);
+            if (_allTasks != null)
+                foreach (var t in _allTasks) if (t != null) keys.Add(OutlineBuilder.NormalizeStatus(t.Status));
+            if (keys.Count == 0) return;
+            bool allCollapsed = true;
+            foreach (var k in keys) if (!_collapsedGroups.Contains(k)) { allCollapsed = false; break; }
+            if (allCollapsed) _collapsedGroups.Clear();
+            else
+            {
+                _collapsedGroups.Clear();
+                foreach (var k in keys) _collapsedGroups.Add(k);
+            }
+            UpdateOutline(_allTasks, DateTime.Now);
+        }
+
+        /// <summary>同步大纲「一键展开 / 收起全部分类」按钮的图标与提示。</summary>
+        private void UpdateOutlineToggleAllButton()
+        {
+            if (BtnOutlineToggleAll == null) return;
+            var keys = new HashSet<string>(StringComparer.Ordinal);
+            if (_allTasks != null)
+                foreach (var t in _allTasks) if (t != null) keys.Add(OutlineBuilder.NormalizeStatus(t.Status));
+            bool allCollapsed = keys.Count > 0;
+            foreach (var k in keys) if (!_collapsedGroups.Contains(k)) { allCollapsed = false; break; }
+            bool searching = !string.IsNullOrWhiteSpace(OutlineSearch?.Text);
+            BtnOutlineToggleAll.IsEnabled = !searching;
+            BtnOutlineToggleAll.Opacity = searching ? 0.35 : 1.0;
+            BtnOutlineToggleAll.Content = allCollapsed ? "\uE70D" : "\uE70E";
+            BtnOutlineToggleAll.ToolTip = searching
+                ? "搜索时命中分组保持展开，清空搜索后可一键收起"
+                : (allCollapsed ? "展开全部分类" : "收起全部分类");
+        }
+
+        /// <summary>点击大纲任务：若在时间轴中则收起侧边栏并滚动到对应卡片；否则在侧边栏底部给出提示。</summary>
+        private void OutlineTask_Click(object sender, MouseButtonEventArgs e)
+        {
+            if (!(sender is FrameworkElement fe) || !(fe.DataContext is OutlineItem it) || it.IsGroup) return;
+            e.Handled = true;
+
+            TaskVm target = null;
+            var vms = Timeline.ItemsSource as List<TaskVm>;
+            if (vms != null)
+            {
+                for (int i = 0; i < vms.Count; i++) if (vms[i].Id == it.Id) { target = vms[i]; break; }
+            }
+            if (target == null)
+            {
+                ShowOutlineNote($"{it.Id} 不在近 3 天时间轴内（{it.Status}）");
+                return;
+            }
+            SetSidebarOpen(false);
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                try
+                {
+                    Timeline.UpdateLayout();
+                    if (Timeline.ItemContainerGenerator.ContainerFromItem(target) is FrameworkElement container)
+                        container.BringIntoView();
+                }
+                catch { }
+            }), DispatcherPriority.Background);
+        }
+
+        private void OutlineTask_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (!(sender is FrameworkElement fe) || !(fe.DataContext is OutlineItem it) || it.IsGroup) return;
+            var menu = BuildTaskMenu(it.Id, it.Desc, it.RawDesc, it.DueText, it.Status);
+            menu.PlacementTarget = fe;
+            menu.IsOpen = true;
+            e.Handled = true;
+        }
+
+        private void ShowOutlineNote(string text)
+        {
+            if (OutlineNote == null) return;
+            OutlineNote.Text = text;
+            OutlineNote.Visibility = Visibility.Visible;
+            _outlineNoteTimer.Stop();
+            _outlineNoteTimer.Start();
+        }
+
+        private void HideOutlineNote()
+        {
+            if (_outlineNoteTimer != null) _outlineNoteTimer.Stop();
+            if (OutlineNote != null) OutlineNote.Visibility = Visibility.Collapsed;
+        }
+
         // ------------------------------------------------------------ 条目交互
 
         private void Item_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
@@ -1030,7 +1628,7 @@ namespace DesktopMemo
                 var old = CurrentStatus(vm.Id);
                 if (SetStatusBoth(vm.Id, "已完成"))
                 {
-                    RememberUndo(vm, old);
+                    RememberUndo(vm.Id, old);
                     e.Handled = true;
                 }
             }
@@ -1062,14 +1660,22 @@ namespace DesktopMemo
         private void Item_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
         {
             if (!(sender is FrameworkElement fe) || !(fe.DataContext is TaskVm vm)) return;
+            var menu = BuildTaskMenu(vm.Id, vm.RawDesc, vm.RawDesc, vm.DueText, vm.IsCompleted ? "已完成" : "进行中");
+            menu.PlacementTarget = fe;
+            menu.IsOpen = true;
+            e.Handled = true;
+        }
 
+        /// <summary>时间轴卡片与侧边栏大纲共用的右键菜单。</summary>
+        private ContextMenu BuildTaskMenu(string id, string desc, string rawDesc, string dueText, string status)
+        {
             var menu = new ContextMenu { Style = (Style)FindResource("DarkMenu") };
-            if (vm.IsCompleted)
+            if (status == "已完成")
             {
                 // 已完成项：提供恢复入口（左键点击已置灰留痕，不直接弹确认框）
                 menu.Items.Add(MakeItem("恢复为进行中", () =>
                 {
-                    SetStatusBoth(vm.Id, "进行中");
+                    SetStatusBoth(id, "进行中");
                 }));
             }
             else
@@ -1081,12 +1687,12 @@ namespace DesktopMemo
                     try
                     {
                         ok = ConfirmDialog.Ask(new WindowInteropHelper(this).Handle,
-                            $"把「{vm.Id} {Shorten(vm.Title)}」标记为已完成？", "确认完成");
+                            $"把「{id} {Shorten(desc)}」标记为已完成？", "确认完成");
                     }
                     finally { IsModalBusy = false; }
                     if (!ok) return;
-                    var old = CurrentStatus(vm.Id);
-                    if (SetStatusBoth(vm.Id, "已完成")) { RememberUndo(vm, old); }
+                    var old = CurrentStatus(id);
+                    if (SetStatusBoth(id, "已完成")) { RememberUndo(id, old); }
                 }));
                 menu.Items.Add(MakeItem("标记为已废弃…", () =>
                 {
@@ -1095,23 +1701,128 @@ namespace DesktopMemo
                     try
                     {
                         ok = ConfirmDialog.Ask(new WindowInteropHelper(this).Handle,
-                            $"把「{vm.Id} {Shorten(vm.Title)}」标记为已废弃？", "确认废弃");
+                            $"把「{id} {Shorten(desc)}」标记为已废弃？", "确认废弃");
                     }
                     finally { IsModalBusy = false; }
                     if (!ok) return;
-                    var old = CurrentStatus(vm.Id);
-                    if (SetStatusBoth(vm.Id, "已废弃")) { RememberUndo(vm, old); }
+                    var old = CurrentStatus(id);
+                    if (SetStatusBoth(id, "已废弃")) { RememberUndo(id, old); }
                 }));
             }
+            // 手动高亮：默认按时间自动（截止前 5 分钟），也可右键强制常亮或关闭
+            var cur = StyleFor(id);
+            var curColor = cur != null ? TaskStylePalette.NormalizeColor(cur.Color) : null;
+
+            var hlMenu = new MenuItem { Header = "高亮提醒  ›", Style = (Style)FindResource("DarkMenuItem") };
+            hlMenu.Items.Add(MakeChoice("按时间自动（截止前 5 分钟）", cur?.Highlight == null, () => SetTaskHighlight(id, null)));
+            hlMenu.Items.Add(MakeChoice("手动高亮（常亮呼吸）", cur?.Highlight == true, () => SetTaskHighlight(id, true)));
+            hlMenu.Items.Add(MakeChoice("关闭高亮", cur?.Highlight == false, () => SetTaskHighlight(id, false)));
+            menu.Items.Add(hlMenu);
+
+            // 颜色：设置后覆盖默认配色；「默认」表示不设置颜色、按剩余时间自动配色
+            var colorMenu = new MenuItem { Header = "设置颜色  ›", Style = (Style)FindResource("DarkMenuItem") };
+            colorMenu.Items.Add(MakeColorChoice("默认（按时间自动配色）", null, curColor == null, id));
+            foreach (var c in TaskStylePalette.Colors)
+                colorMenu.Items.Add(MakeColorChoice(c.Name, c.Hex, curColor == c.Hex, id));
+            menu.Items.Add(colorMenu);
+
             menu.Items.Add(MakeItem("复制事项", () =>
             {
-                try { Clipboard.SetText($"{vm.Id} {vm.RawDesc}（截止 {vm.DueText}）"); } catch { }
+                try { Clipboard.SetText($"{id} {rawDesc}（截止 {dueText}）"); } catch { }
             }));
             menu.Items.Add(MakeItem("刷新", Refresh));
             menu.Items.Add(MakeItem("退出", Close));
-            menu.PlacementTarget = fe;
-            menu.IsOpen = true;
-            e.Handled = true;
+            return menu;
+        }
+
+        private TaskStyle StyleFor(string id)
+        {
+            return !string.IsNullOrEmpty(id) && _taskStyles.TryGetValue(id, out var s) ? s : null;
+        }
+
+        private void SetTaskHighlight(string id, bool? mode)
+        {
+            if (string.IsNullOrEmpty(id)) return;
+            if (!_taskStyles.TryGetValue(id, out var s)) { s = new TaskStyle(); _taskStyles[id] = s; }
+            s.Highlight = mode;
+            NormalizeStyle(id, s);
+            SaveTaskStyles();
+            Refresh();
+        }
+
+        /// <summary>hex 为 null/空表示取消自定义颜色、恢复默认（按剩余时间）配色。</summary>
+        private void SetTaskColor(string id, string hex)
+        {
+            if (string.IsNullOrEmpty(id)) return;
+            if (!_taskStyles.TryGetValue(id, out var s)) { s = new TaskStyle(); _taskStyles[id] = s; }
+            s.Color = TaskStylePalette.NormalizeColor(hex);
+            NormalizeStyle(id, s);
+            SaveTaskStyles();
+            Refresh();
+        }
+
+        private void NormalizeStyle(string id, TaskStyle s)
+        {
+            s.Color = TaskStylePalette.NormalizeColor(s.Color);
+            if (s.IsEmpty) _taskStyles.Remove(id);
+        }
+
+        /// <summary>把任务外观覆盖写入 widget_state.json（保留状态文件中的其他字段）。</summary>
+        private void SaveTaskStyles()
+        {
+            var copy = new Dictionary<string, TaskStyle>(StringComparer.Ordinal);
+            foreach (var kv in _taskStyles)
+            {
+                if (kv.Value != null && !kv.Value.IsEmpty)
+                    copy[kv.Key] = new TaskStyle { Color = kv.Value.Color, Highlight = kv.Value.Highlight };
+            }
+            _store.UpdateState(s => { s.TaskStyles = copy; });
+        }
+
+        /// <summary>带 ✓ 选中标记的菜单项（用于高亮三态与颜色选择）。</summary>
+        private MenuItem MakeChoice(string text, bool selected, Action action)
+        {
+            return MakeChoiceCore(text, selected, null, action);
+        }
+
+        private MenuItem MakeColorChoice(string text, string hex, bool selected, string id)
+        {
+            var swatch = hex != null ? TaskStylePalette.BrushOf(hex) : null;
+            return MakeChoiceCore(text, selected, swatch, () => SetTaskColor(id, hex));
+        }
+
+        private MenuItem MakeChoiceCore(string text, bool selected, Brush swatch, Action action)
+        {
+            var panel = new StackPanel { Orientation = Orientation.Horizontal };
+            panel.Children.Add(new TextBlock
+            {
+                Text = selected ? "✓" : "",
+                Width = 14,
+                FontSize = 11,
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = (Brush)FindResource("AccentBrush"),
+            });
+            if (swatch != null)
+            {
+                panel.Children.Add(new TextBlock
+                {
+                    Text = "●",
+                    FontSize = 9,
+                    Margin = new Thickness(0, 0, 5, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Foreground = swatch,
+                });
+            }
+            panel.Children.Add(new TextBlock
+            {
+                Text = text,
+                FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = (Brush)FindResource("TextBrush"),
+            });
+            var mi = new MenuItem { Style = (Style)FindResource("DarkMenuItem"), Header = panel };
+            mi.Click += (_, __) => action();
+            return mi;
         }
 
         private MenuItem MakeItem(string header, Action action)
@@ -1123,10 +1834,10 @@ namespace DesktopMemo
 
         // ------------------------------------------------------------ 撤销
 
-        private void RememberUndo(TaskVm vm, string oldStatus)
+        private void RememberUndo(string taskId, string oldStatus)
         {
-            _undo = new UndoRecord { TaskId = vm.Id, OldStatus = oldStatus, Title = Shorten(vm.Title), At = DateTime.Now };
-            UndoText.Text = $"已标记 {vm.Id} 为已完成 · 误点可恢复";
+            _undo = new UndoRecord { TaskId = taskId, OldStatus = oldStatus, At = DateTime.Now };
+            UndoText.Text = $"已标记 {taskId} 为已完成 · 误点可恢复";
             UndoBar.Visibility = Visibility.Visible;
             _undoTimer.Stop();
             _undoTimer.Start();

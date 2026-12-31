@@ -12,6 +12,11 @@ namespace DesktopMemo
 
         protected override void OnStartup(StartupEventArgs e)
         {
+            // 先加载用户配置（数据库工作目录 / 日志目录 / 字体字号等），后续日志与存储都按配置定位
+            AppSettings.Load();
+            // 把字体 / 字号配置写入应用资源，主窗口加载前生效
+            Typography.Apply();
+
             // 未处理异常统一落盘，避免「闪退且查不到原因」
             DispatcherUnhandledException += (s, args) =>
             {
@@ -51,6 +56,9 @@ namespace DesktopMemo
                 return;
             }
 
+            // 应用明暗主题（跟随系统 / 浅色 / 深色）到全局资源，主窗口加载前生效
+            ThemeManager.Apply(AppSettings.CurrentTheme);
+
             base.OnStartup(e);
         }
 
@@ -82,7 +90,7 @@ namespace DesktopMemo
         {
             try
             {
-                var dir = TaskBoard.RuntimeDataDir();
+                var dir = AppSettings.CurrentLogDir;
                 Directory.CreateDirectory(dir);
                 var log = Path.Combine(dir, "desk_widget_crash.log");
                 var sb = new StringBuilder();
