@@ -331,6 +331,25 @@ namespace DesktopMemo
                     && AppSettings.ReadFile(migNewCfg).OpacityPercent == 88
                     && !AppSettings.MigrateSettingsFile(oldCfg, migNewCfg, migOldDir));
 
+                check("时间轴范围：默认周（7 天），支持日/月/年/全部，非法值回退周",
+                    AppSettings.NormalizeTimelineRange(null) == AppSettings.RangeWeek
+                    && AppSettings.NormalizeTimelineRange("bogus") == AppSettings.RangeWeek
+                    && AppSettings.NormalizeTimelineRange("ALL") == AppSettings.RangeAll
+                    && AppSettings.TimelineRangeWindow(null) == TimeSpan.FromDays(7)
+                    && AppSettings.TimelineRangeWindow("day") == TimeSpan.FromDays(1)
+                    && AppSettings.TimelineRangeWindow("week") == TimeSpan.FromDays(7)
+                    && AppSettings.TimelineRangeWindow("month") == TimeSpan.FromDays(30)
+                    && AppSettings.TimelineRangeWindow("year") == TimeSpan.FromDays(365)
+                    && AppSettings.TimelineRangeWindow("all") == null);
+                var trCfg = Path.Combine(cfgDir, "range_settings.json");
+                AppSettings.WriteFile(trCfg, null, null, null, null, null, null, null, null, null, null, null, null);
+                check("时间轴范围：旧配置无该字段时回退默认周，保存后可读回全部",
+                    AppSettings.ReadFile(trCfg).TimelineRange == AppSettings.RangeWeek
+                    && AppSettings.NormalizeTimelineRange(AppSettings.ReadFile(trCfg).TimelineRange) == AppSettings.RangeWeek);
+                AppSettings.WriteFile(trCfg, null, null, null, null, null, null, null, null, null, null, null, "all");
+                check("时间轴范围：写入 all 后可读回",
+                    AppSettings.ReadFile(trCfg).TimelineRange == AppSettings.RangeAll);
+
                 check("配置：数据库文件为 <工作目录>\\smart2do.db，留空走默认目录",
                     AppSettings.DbPathFor(@"D:\Smart2ToData") == Path.Combine(@"D:\Smart2ToData", "smart2do.db")
                     && AppSettings.DbPathFor("") == Path.Combine(AppSettings.DefaultDbDir, "smart2do.db")

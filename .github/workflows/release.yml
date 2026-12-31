@@ -35,11 +35,12 @@ jobs:
       - name: Publish
         shell: pwsh
         run: |
-          dotnet publish DesktopMemo.csproj -c Release -r win-x64 --self-contained false `
-            -p:PublishSingleFile=true -p:DebugType=none -p:DebugSymbols=false `
+          dotnet publish DesktopMemo.csproj -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:DebugType=none -p:DebugSymbols=false `
             -p:Version=$env:VERSION -o publish
           if (-not (Test-Path "publish/DeskMemoWidget.exe")) { throw "publish output missing DeskMemoWidget.exe" }
-          if (-not (Test-Path "publish/e_sqlite3.dll")) { throw "publish output missing e_sqlite3.dll" }
 
       - name: Package
         shell: pwsh
@@ -48,7 +49,7 @@ jobs:
           $stage = "stage/$name"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "publish/DeskMemoWidget.exe" $stage
-          Copy-Item "publish/e_sqlite3.dll" $stage
+          if (Test-Path "publish/e_sqlite3.dll") { Copy-Item "publish/e_sqlite3.dll" $stage }
           Copy-Item "README.md" $stage
           Copy-Item "board_path.txt.sample" $stage
           New-Item -ItemType Directory -Force -Path "dist" | Out-Null
@@ -70,4 +71,4 @@ jobs:
           gh release delete $env:TAG --yes 2>$null
           gh release create $env:TAG "dist/Smart2Do-$env:VERSION-win-x64.zip" `
             --title "Smart2Do $env:VERSION" `
-            --notes "Windows x64 build of Smart2Do $env:VERSION. Requires .NET 10 Desktop Runtime or later."
+            --notes "Windows x64 build of Smart2Do $env:VERSION. Self-contained (bundles .NET 10 runtime), no runtime installation required."

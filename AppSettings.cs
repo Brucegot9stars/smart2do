@@ -18,6 +18,13 @@ namespace DesktopMemo
         public const string ThemeLight = "light";
         public const string ThemeDark = "dark";
 
+        // 时间轴到期范围：日 / 周 / 月 / 年 / 全部（默认 周）
+        public const string RangeDay = "day";
+        public const string RangeWeek = "week";
+        public const string RangeMonth = "month";
+        public const string RangeYear = "year";
+        public const string RangeAll = "all";
+
         // 字体 / 字号默认值：内容 12、标题比内容大 2.5（14.5），标题默认加粗
         public const string DefaultFontFamily = "Microsoft YaHei UI, Segoe UI";
         public const double DefaultContentFontSize = 12;
@@ -57,6 +64,9 @@ namespace DesktopMemo
         /// <summary>待办标题是否加粗；默认 true。</summary>
         public bool? TitleBold { get; set; }
 
+        /// <summary>时间轴到期范围：day / week / month / year / all；默认 week（一周内到期或已逾期）。</summary>
+        public string TimelineRange { get; set; }
+
         /// <summary>设置与窗口状态固定存放的目录（%USERPROFILE%\.smart2do）。</summary>
         public static string SettingsDir => TaskBoard.RuntimeDataDir();
 
@@ -93,6 +103,29 @@ namespace DesktopMemo
 
         /// <summary>待办标题是否加粗（默认 true）。</summary>
         public static bool CurrentTitleBold => _current.TitleBold ?? true;
+
+        /// <summary>当前生效的时间轴到期范围（day / week / month / year / all，默认 week）。</summary>
+        public static string CurrentTimelineRange => NormalizeTimelineRange(_current.TimelineRange);
+
+        /// <summary>时间轴范围对应的显示窗口；all / 非法值返回 null 表示不限制（全部展示）。</summary>
+        public static TimeSpan? TimelineRangeWindow(string range)
+        {
+            switch (NormalizeTimelineRange(range))
+            {
+                case RangeDay: return TimeSpan.FromDays(1);
+                case RangeMonth: return TimeSpan.FromDays(30);
+                case RangeYear: return TimeSpan.FromDays(365);
+                case RangeAll: return null;
+                default: return TimeSpan.FromDays(7);
+            }
+        }
+
+        /// <summary>时间轴范围规范化：仅接受 day / week / month / year / all，其余回退 week（默认）。</summary>
+        public static string NormalizeTimelineRange(string range)
+        {
+            var r = (range ?? "").Trim().ToLowerInvariant();
+            return r == RangeDay || r == RangeMonth || r == RangeYear || r == RangeAll ? r : RangeWeek;
+        }
 
         /// <summary>统一字体（空值回退默认字体）。</summary>
         public static string CurrentFontFamily => NormalizeFontFamily(_current.FontFamily);
@@ -174,10 +207,12 @@ namespace DesktopMemo
         /// <summary>保存配置（空目录表示使用默认目录；主题/透明度/字体字号缺省按默认值）。</summary>
         public static void Save(string dbDir, string logDir, double? opacityPercent = null, string theme = null,
             string fontFamily = null, string titleFontFamily = null, string contentFontFamily = null,
-            double? contentFontSize = null, double? titleFontSize = null, bool? splitTypography = null, bool? titleBold = null)
+            double? contentFontSize = null, double? titleFontSize = null, bool? splitTypography = null, bool? titleBold = null,
+            string timelineRange = null)
         {
             WriteFile(SettingsPath, dbDir, logDir, opacityPercent, theme,
-                fontFamily, titleFontFamily, contentFontFamily, contentFontSize, titleFontSize, splitTypography, titleBold);
+                fontFamily, titleFontFamily, contentFontFamily, contentFontSize, titleFontSize, splitTypography, titleBold,
+                timelineRange);
             _current = ReadFile(SettingsPath);
         }
 
@@ -187,7 +222,8 @@ namespace DesktopMemo
             var normalized = NormalizeTheme(theme);
             WriteFile(SettingsPath, _current.DbDir, _current.LogDir, _current.OpacityPercent ?? DefaultOpacityPercent, normalized,
                 _current.FontFamily, _current.TitleFontFamily, _current.ContentFontFamily,
-                _current.ContentFontSize, _current.TitleFontSize, _current.SplitTypography, _current.TitleBold);
+                _current.ContentFontSize, _current.TitleFontSize, _current.SplitTypography, _current.TitleBold,
+                _current.TimelineRange);
             _current = ReadFile(SettingsPath);
         }
 
@@ -264,7 +300,8 @@ namespace DesktopMemo
         /// <summary>把配置写入指定文件（空白目录存为 null，即使用默认值）。</summary>
         public static void WriteFile(string path, string dbDir, string logDir, double? opacityPercent = null, string theme = null,
             string fontFamily = null, string titleFontFamily = null, string contentFontFamily = null,
-            double? contentFontSize = null, double? titleFontSize = null, bool? splitTypography = null, bool? titleBold = null)
+            double? contentFontSize = null, double? titleFontSize = null, bool? splitTypography = null, bool? titleBold = null,
+            string timelineRange = null)
         {
             var dir = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
@@ -284,6 +321,7 @@ namespace DesktopMemo
                 TitleFontSize = titleSize,
                 SplitTypography = splitTypography ?? false,
                 TitleBold = titleBold ?? true,
+                TimelineRange = NormalizeTimelineRange(timelineRange),
             };
             File.WriteAllText(path, JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
         }

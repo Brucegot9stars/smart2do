@@ -249,7 +249,7 @@
     <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="700">
     <StackPanel Margin="18,14,18,14">
         <TextBlock Text="配置" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,4"/>
-        <TextBlock Text="数据库与日志目录、窗口透明度、明暗风格与待办字体字号；目录留空则使用默认目录。"
+        <TextBlock Text="数据库与日志目录、窗口透明度、明暗风格、时间轴范围与待办字体字号；目录留空则使用默认目录。"
                    Foreground="{DynamicResource LabelBrush}" FontSize="11" Margin="0,0,0,12"/>
 
         <TextBlock Text="数据库工作目录" Foreground="{DynamicResource LabelBrush}" FontSize="11" Margin="0,0,0,4"/>
@@ -304,6 +304,24 @@
         </Grid>
         <TextBlock Text="数值越小越透明，100% 为完全不透明；仅影响便签窗口主体，不影响弹窗与菜单。"
                    Foreground="{DynamicResource TextFaintBrush}" FontSize="10.5" TextWrapping="Wrap" Margin="0,4,0,10"/>
+
+        <!-- 时间轴到期范围：日 / 周 / 月 / 年 / 全部（默认周） -->
+        <Border Height="1" Background="{DynamicResource DialogFieldBorderBrush}" Opacity="0.6" Margin="0,0,0,10"/>
+        <TextBlock Text="时间轴范围" Foreground="{DynamicResource LabelBrush}" FontSize="11" Margin="0,0,0,5"/>
+        <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+            <RadioButton x:Name="RbRangeDay" Content="日" GroupName="Range" Style="{StaticResource SegToggle}"
+                         Tag="day" Checked="Range_Changed"/>
+            <RadioButton x:Name="RbRangeWeek" Content="周" GroupName="Range" Style="{StaticResource SegToggle}"
+                         Tag="week" Margin="6,0,0,0" Checked="Range_Changed"/>
+            <RadioButton x:Name="RbRangeMonth" Content="月" GroupName="Range" Style="{StaticResource SegToggle}"
+                         Tag="month" Margin="6,0,0,0" Checked="Range_Changed"/>
+            <RadioButton x:Name="RbRangeYear" Content="年" GroupName="Range" Style="{StaticResource SegToggle}"
+                         Tag="year" Margin="6,0,0,0" Checked="Range_Changed"/>
+            <RadioButton x:Name="RbRangeAll" Content="全部" GroupName="Range" Style="{StaticResource SegToggle}"
+                         Tag="all" Margin="6,0,0,0" Checked="Range_Changed"/>
+        </StackPanel>
+        <TextBlock x:Name="RangeHint" Foreground="{DynamicResource TextFaintBrush}" FontSize="10.5"
+                   TextWrapping="Wrap" Margin="0,2,0,14"/>
 
         <!-- 字体与字号（作用于待办卡片） -->
         <Border Height="1" Background="{DynamicResource DialogFieldBorderBrush}" Opacity="0.6" Margin="0,0,0,10"/>

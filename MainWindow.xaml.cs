@@ -664,11 +664,15 @@ namespace DesktopMemo
             return all;
         }
 
-        /// <summary>时间轴可见任务：状态为进行中/待确认/已完成，且 3 天内到期或已逾期，按截止升序。</summary>
-        private static List<TaskItem> SelectVisibleTasks(List<TaskItem> all, int windowDays = 3)
+        /// <summary>
+        /// 时间轴可见任务：状态为进行中/待确认/已完成，且在配置的时间范围（日 / 周 / 月 / 年 / 全部，默认周）
+        /// 内到期或已逾期，按截止升序。
+        /// </summary>
+        private static List<TaskItem> SelectVisibleTasks(List<TaskItem> all)
         {
+            var window = AppSettings.TimelineRangeWindow(AppSettings.CurrentTimelineRange);
             return all.Where(t => t.Status == "进行中" || t.Status == "待确认" || t.Status == "已完成")
-                      .Where(t => t.Due != null && (t.Delta.TotalSeconds < 0 || t.Delta <= TimeSpan.FromDays(windowDays)))
+                      .Where(t => t.Due != null && (t.Delta.TotalSeconds < 0 || window == null || t.Delta <= window.Value))
                       .OrderBy(t => t.Due)
                       .ToList();
         }
@@ -711,7 +715,9 @@ namespace DesktopMemo
             int active = 0;
             for (int i = 0; i < vms.Count; i++) if (!vms[i].IsCompleted) active++;
             var cn = "日一二三四五六"[(int)now.DayOfWeek];
-            string hint = vms.Count == 0 ? "无临期任务" : (active == 0 ? "均已完成" : $"{active} 项临期");
+            string hint = vms.Count == 0
+                ? (AppSettings.CurrentTimelineRange == AppSettings.RangeAll ? "暂无任务" : "无临期任务")
+                : (active == 0 ? "均已完成" : $"{active} 项临期");
             SubTitle.Text = $"{now.Month}月{now.Day}日 周{cn} · {hint}";
 
             UpdateOutline(allTasks, now);
@@ -1124,7 +1130,8 @@ namespace DesktopMemo
                 {
                     ApplySettings(dlg.DbDirValue, dlg.LogDirValue, dlg.OpacityPercentValue, dlg.ThemeValue,
                         dlg.FontFamilyValue, dlg.TitleFontFamilyValue, dlg.ContentFontFamilyValue,
-                        dlg.ContentFontSizeValue, dlg.TitleFontSizeValue, dlg.SplitTypographyValue, dlg.TitleBoldValue);
+                        dlg.ContentFontSizeValue, dlg.TitleFontSizeValue, dlg.SplitTypographyValue, dlg.TitleBoldValue,
+                        dlg.TimelineRangeValue);
                 }
             }
             finally
@@ -1139,11 +1146,13 @@ namespace DesktopMemo
         /// </summary>
         private void ApplySettings(string dbDir, string logDir, double opacityPercent, string theme,
             string fontFamily, string titleFontFamily, string contentFontFamily,
-            double contentFontSize, double titleFontSize, bool splitTypography, bool titleBold)
+            double contentFontSize, double titleFontSize, bool splitTypography, bool titleBold,
+            string timelineRange)
         {
             var oldDbPath = AppSettings.CurrentDbPath;
             AppSettings.Save(dbDir, logDir, opacityPercent, theme,
-                fontFamily, titleFontFamily, contentFontFamily, contentFontSize, titleFontSize, splitTypography, titleBold);
+                fontFamily, titleFontFamily, contentFontFamily, contentFontSize, titleFontSize, splitTypography, titleBold,
+                timelineRange);
             if (!string.Equals(oldDbPath, AppSettings.CurrentDbPath, StringComparison.OrdinalIgnoreCase))
             {
                 _db = new SqliteStore(AppSettings.CurrentDbPath);
@@ -1153,7 +1162,7 @@ namespace DesktopMemo
             RootBorder.Opacity = AppSettings.CurrentOpacityFactor;
             Typography.Apply();                              // 字体 / 字号 / 标题加粗
             ThemeManager.Apply(AppSettings.CurrentTheme);   // 触发 ThemeChanged → 重新取色刷新
-            Diag.Log($"settings-changed db={AppSettings.CurrentDbPath} log={AppSettings.CurrentLogDir} opacity={AppSettings.CurrentOpacityPercent:0} theme={AppSettings.CurrentTheme} font={AppSettings.CurrentFontFamily} split={AppSettings.CurrentSplitTypography} titleSize={AppSettings.CurrentTitleFontSize:0.#} contentSize={AppSettings.CurrentContentFontSize:0.#} bold={AppSettings.CurrentTitleBold}");
+            Diag.Log($"settings-changed db={AppSettings.CurrentDbPath} log={AppSettings.CurrentLogDir} opacity={AppSettings.CurrentOpacityPercent:0} theme={AppSettings.CurrentTheme} font={AppSettings.CurrentFontFamily} split={AppSettings.CurrentSplitTypography} titleSize={AppSettings.CurrentTitleFontSize:0.#} contentSize={AppSettings.CurrentContentFontSize:0.#} bold={AppSettings.CurrentTitleBold} range={AppSettings.CurrentTimelineRange}");
             Refresh();
         }
 
@@ -1558,7 +1567,7 @@ namespace DesktopMemo
             }
             if (target == null)
             {
-                ShowOutlineNote($"{it.Id} 不在近 3 天时间轴内（{it.Status}）");
+                ShowOutlineNote($"{it.Id} 不在当前时间轴范围内（{it.Status}，范围：{AppSettings.CurrentTimelineRange}）");
                 return;
             }
             SetSidebarOpen(false);

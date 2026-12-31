@@ -4,7 +4,7 @@
 
 ## 界面功能
 
-- 时间轴：展示 3 天内到期或已逾期任务，每项显示日期 `yyyy/MM/dd` 与时间 `HH:mm:ss`，含到期倒计时、即将到期呼吸提醒、点击完成 + 撤销、右键菜单、置顶、贴边隐藏、自由缩放。
+- 时间轴：展示配置时间范围（**日 / 周 / 月 / 年 / 全部**，默认 **周**，即 7 天内到期或已逾期；选「全部」则不限制）内的任务，每项显示日期 `yyyy/MM/dd` 与时间 `HH:mm:ss`，含到期倒计时、即将到期呼吸提醒、点击完成 + 撤销、右键菜单、置顶、贴边隐藏、自由缩放。
 - 时间线树布局：底部左侧三段式滑动开关可切换 **左 / 中 / 右** —— 左侧时间线（默认，日期在时间线左、卡片在右）、中间时间线（时间线居中、卡片与日期左右交替）、右侧时间线（卡片在左、日期在时间线右）；选择会持久保存到窗口状态。
 - 任务外观（右键「高亮提醒 / 设置颜色」）：高亮默认按时间自动（截止前 5 分钟呼吸），也可手动常亮或关闭；颜色未设置时按剩余时间自动配色（红 / 橙 / 黄 / 灰），设置后覆盖强调色与高亮色系；设置只保存在本机，不写入看板。
 - 左侧边栏（默认收缩）：点击标题栏左上角的 ☰ 按钮一键展开 / 收起（同一按钮切换图标与提示），显示按状态分组（进行中 / 待确认 / 已完成 / 已废弃）的任务大纲；支持关键字搜索（ID / 事项 / 人物 / 地点等，多词同时命中）、点击分组标题单独展开/收起、标题旁按钮一键展开或收起全部分类、点击任务定位到时间轴卡片、右键改状态；展开时窗口优先向右加宽（按钮留在原处，可原地再次点击收起；右侧放不下再向左扩展）并占独立列，不遮挡任务时间轴。
@@ -42,7 +42,7 @@
 ## 构建
 
 ```bash
-dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:DebugType=none -p:DebugSymbols=false -o release
+dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -p:DebugSymbols=false -o release
 ```
 
 > 需要 .NET 10 SDK 或更高版本。单文件发布**不会**把 `e_sqlite3.dll` 打进去，需与 exe 同目录存在。
@@ -50,7 +50,7 @@ dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile
 ## 版本与发布
 
 - 本地开发默认版本号写在 `DesktopMemo.csproj` 的 `<Version>`（当前 `2.0.0`）。
-- 发布由 Git 标签驱动：推送形如 `v2.0.0` 的标签后，GitHub Actions 自动构建并创建 GitHub Release，产物为 `Smart2Do-<版本>-win-x64.zip`（含 exe、`e_sqlite3.dll`、README 与 `board_path.txt.sample`）。
+- 发布由 Git 标签驱动：推送形如 `v2.0.0` 的标签后，GitHub Actions 自动构建并创建 GitHub Release，产物为 `Smart2Do-<版本>-win-x64.zip`（自包含单文件 exe，已内置 .NET 10 运行时，无需本地安装 .NET；另含 README 与 `board_path.txt.sample`）。
 
 ```bash
 git tag v2.0.0
@@ -66,13 +66,13 @@ git push origin v2.0.0
 release\DeskMemoWidget.exe --selftest
 ```
 
-报告写到 `%TEMP%\deskmemo_selftest.txt`（69 项）。
+报告写到 `%TEMP%\deskmemo_selftest.txt`（72 项）。
 
 ## 数据
 
 - 任务看板：`任务看板.md`（唯一输入源，人可读主稿）
 - SQLite：默认 `%USERPROFILE%\.smart2do\smart2do.db`（工作目录可在左上角配置；便签每 7 秒同步：看板变 → 写库；库侧改 → 回写看板）
-- 配置：`%USERPROFILE%\.smart2do\settings.json`（数据库工作目录、日志目录、透明度百分比 `OpacityPercent`、明暗风格 `Theme`，以及字体字号 `FontFamily` / `ContentFontSize` / `TitleFontSize` / `SplitTypography` / `TitleFontFamily` / `ContentFontFamily` / `TitleBold`；目录留空用默认值，主题缺省 `system` 跟随系统，透明度缺省 100，字体缺省 Microsoft YaHei UI / Segoe UI，字号缺省 12 / 14.5，标题加粗缺省开启）
+- 配置：`%USERPROFILE%\.smart2do\settings.json`（数据库工作目录、日志目录、透明度百分比 `OpacityPercent`、明暗风格 `Theme`，以及字体字号 `FontFamily` / `ContentFontSize` / `TitleFontSize` / `SplitTypography` / `TitleFontFamily` / `ContentFontFamily` / `TitleBold`；目录留空用默认值，主题缺省 `system` 跟随系统，透明度缺省 100，字体缺省 Microsoft YaHei UI / Segoe UI，字号缺省 12 / 14.5，标题加粗缺省开启，时间轴范围 `TimelineRange` 缺省 `week`）
 - 窗口状态：`%USERPROFILE%\.smart2do\widget_state.json`（窗口位置/开关，以及按任务 ID 保存的颜色与高亮设置）
 - 日志：默认 `%USERPROFILE%\.smart2do\`（`desk_widget_drag.log`、`desk_widget_crash.log`，日志目录可在左上角配置）
 - 以上运行数据均默认位于 `%USERPROFILE%\.smart2do\`，不会写到软件目录或看板目录；旧版位于 `%LOCALAPPDATA%\Smart2To\` 的配置与状态、以及更早位于看板目录 `.workbuddy\widget_state.json` 的状态，会在首次启动时自动迁移。

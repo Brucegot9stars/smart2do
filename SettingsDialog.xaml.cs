@@ -33,6 +33,7 @@ namespace DesktopMemo
         public double TitleFontSizeValue { get; private set; }
         public bool SplitTypographyValue { get; private set; }
         public bool TitleBoldValue { get; private set; }
+        public string TimelineRangeValue { get; private set; }
 
         private bool _ready;
         private List<FontOption> _fontOptions;
@@ -51,6 +52,7 @@ namespace DesktopMemo
             TitleFontSizeValue = AppSettings.CurrentTitleFontSize;
             SplitTypographyValue = AppSettings.CurrentSplitTypography;
             TitleBoldValue = AppSettings.CurrentTitleBold;
+            TimelineRangeValue = AppSettings.CurrentTimelineRange;
 
             TbDbDir.Text = DbDirValue;
             TbLogDir.Text = LogDirValue;
@@ -68,6 +70,16 @@ namespace DesktopMemo
                 default: RbThemeSystem.IsChecked = true; break;
             }
             UpdateThemeHint();
+
+            switch (TimelineRangeValue)
+            {
+                case AppSettings.RangeDay: RbRangeDay.IsChecked = true; break;
+                case AppSettings.RangeMonth: RbRangeMonth.IsChecked = true; break;
+                case AppSettings.RangeYear: RbRangeYear.IsChecked = true; break;
+                case AppSettings.RangeAll: RbRangeAll.IsChecked = true; break;
+                default: RbRangeWeek.IsChecked = true; break;
+            }
+            UpdateRangeHint();
 
             // 字体下拉：默认字体 + 当前配置中出现的字体 + 系统已安装字体
             _fontOptions = BuildFontOptions(FontFamilyValue, TitleFontFamilyValue, ContentFontFamilyValue);
@@ -159,6 +171,39 @@ namespace DesktopMemo
         {
             if (!_ready) return;
             UpdateThemeHint();
+        }
+
+        private string SelectedRange()
+        {
+            if (RbRangeDay.IsChecked == true) return AppSettings.RangeDay;
+            if (RbRangeMonth.IsChecked == true) return AppSettings.RangeMonth;
+            if (RbRangeYear.IsChecked == true) return AppSettings.RangeYear;
+            if (RbRangeAll.IsChecked == true) return AppSettings.RangeAll;
+            return AppSettings.RangeWeek;
+        }
+
+        private void UpdateRangeHint()
+        {
+            if (RangeHint == null) return;
+            switch (SelectedRange())
+            {
+                case AppSettings.RangeDay:
+                    RangeHint.Text = "展示 1 天内（24 小时）到期或已逾期的任务。"; break;
+                case AppSettings.RangeMonth:
+                    RangeHint.Text = "展示 30 天内到期或已逾期的任务。"; break;
+                case AppSettings.RangeYear:
+                    RangeHint.Text = "展示 365 天内到期或已逾期的任务。"; break;
+                case AppSettings.RangeAll:
+                    RangeHint.Text = "完全展示所有任务（不限制到期时间）。"; break;
+                default:
+                    RangeHint.Text = "展示 7 天内到期或已逾期的任务（默认）。"; break;
+            }
+        }
+
+        private void Range_Changed(object sender, RoutedEventArgs e)
+        {
+            if (!_ready) return;
+            UpdateRangeHint();
         }
 
         private void Opacity_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -256,6 +301,8 @@ namespace DesktopMemo
             SldOpacity.Value = AppSettings.DefaultOpacityPercent;
             RbThemeSystem.IsChecked = true;
             UpdateThemeHint();
+            RbRangeWeek.IsChecked = true;
+            UpdateRangeHint();
 
             ChkSplitTypography.IsChecked = false;
             SelectFont(CbFontFamily, AppSettings.DefaultFontFamily);
@@ -281,6 +328,7 @@ namespace DesktopMemo
             LogDirValue = log;
             ThemeValue = SelectedTheme();
             OpacityPercentValue = AppSettings.NormalizeOpacity(SldOpacity.Value);
+            TimelineRangeValue = SelectedRange();
 
             SplitTypographyValue = ChkSplitTypography.IsChecked == true;
             FontFamilyValue = SelectedFont(CbFontFamily);

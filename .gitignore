@@ -5,3 +5,7 @@ release/
 .workbuddy/
 *.user
 .vs/
+publish_sc/
+publish/
+stage/
+dist/
