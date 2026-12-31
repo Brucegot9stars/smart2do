@@ -9,7 +9,7 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <AssemblyName>DeskMemoWidget</AssemblyName>
     <RootNamespace>DesktopMemo</RootNamespace>
-    <Product>Smart2To</Product>
+    <Product>Smart2Do</Product>
     <Version>2.1.0</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>

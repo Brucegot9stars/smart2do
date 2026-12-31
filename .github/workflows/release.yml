@@ -30,7 +30,7 @@ jobs:
           }
           "TAG=$tag" >> $env:GITHUB_ENV
           "VERSION=$version" >> $env:GITHUB_ENV
-          Write-Host "Building Smart2To $version ($tag)"
+          Write-Host "Building Smart2Do $version ($tag)"
 
       - name: Publish
         shell: pwsh
@@ -44,7 +44,7 @@ jobs:
       - name: Package
         shell: pwsh
         run: |
-          $name = "Smart2To-$env:VERSION-win-x64"
+          $name = "Smart2Do-$env:VERSION-win-x64"
           $stage = "stage/$name"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "publish/DeskMemoWidget.exe" $stage
@@ -58,14 +58,14 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Smart2To-${{ env.VERSION }}-win-x64
-          path: dist/Smart2To-${{ env.VERSION }}-win-x64.zip
+          name: Smart2Do-${{ env.VERSION }}-win-x64
+          path: dist/Smart2Do-${{ env.VERSION }}-win-x64.zip
 
       - name: Create GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create $env:TAG "dist/Smart2To-$env:VERSION-win-x64.zip" `
-            --title "Smart2To $env:VERSION" `
-            --notes "Windows x64 build of Smart2To $env:VERSION. Requires .NET 10 Desktop Runtime or later."
+          gh release create $env:TAG "dist/Smart2Do-$env:VERSION-win-x64.zip" `
+            --title "Smart2Do $env:VERSION" `
+            --notes "Windows x64 build of Smart2Do $env:VERSION. Requires .NET 10 Desktop Runtime or later."

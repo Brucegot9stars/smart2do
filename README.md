@@ -1,4 +1,4 @@
-# Smart2To 桌面备忘录插件
+# Smart2Do 桌面备忘录插件
 
 桌面常驻的垂直时间轴便签（Windows / .NET 10 WPF），数据源是一份本地任务看板 Markdown（`任务看板.md`）的「即时任务」表格，并同步到 SQLite（默认 `~/.smart2do/smart2do.db`）。项目启用 `RollForward=Major`，同一份构建可在 .NET 10 及更高版本桌面运行时上运行。
 
@@ -50,7 +50,7 @@ dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile
 ## 版本与发布
 
 - 本地开发默认版本号写在 `DesktopMemo.csproj` 的 `<Version>`（当前 `2.0.0`）。
-- 发布由 Git 标签驱动：推送形如 `v2.0.0` 的标签后，GitHub Actions 自动构建并创建 GitHub Release，产物为 `Smart2To-<版本>-win-x64.zip`（含 exe、`e_sqlite3.dll`、README 与 `board_path.txt.sample`）。
+- 发布由 Git 标签驱动：推送形如 `v2.0.0` 的标签后，GitHub Actions 自动构建并创建 GitHub Release，产物为 `Smart2Do-<版本>-win-x64.zip`（含 exe、`e_sqlite3.dll`、README 与 `board_path.txt.sample`）。
 
 ```bash
 git tag v2.0.0
