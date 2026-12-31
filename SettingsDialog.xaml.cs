@@ -34,6 +34,7 @@ namespace DesktopMemo
         public bool SplitTypographyValue { get; private set; }
         public bool TitleBoldValue { get; private set; }
         public string TimelineRangeValue { get; private set; }
+        public int TimelineCustomDaysValue { get; private set; }
 
         private bool _ready;
         private List<FontOption> _fontOptions;
@@ -53,6 +54,8 @@ namespace DesktopMemo
             SplitTypographyValue = AppSettings.CurrentSplitTypography;
             TitleBoldValue = AppSettings.CurrentTitleBold;
             TimelineRangeValue = AppSettings.CurrentTimelineRange;
+            TimelineCustomDaysValue = AppSettings.CurrentTimelineCustomDays;
+            TbRangeDays.Text = TimelineCustomDaysValue.ToString();
 
             TbDbDir.Text = DbDirValue;
             TbLogDir.Text = LogDirValue;
@@ -76,6 +79,7 @@ namespace DesktopMemo
                 case AppSettings.RangeDay: RbRangeDay.IsChecked = true; break;
                 case AppSettings.RangeMonth: RbRangeMonth.IsChecked = true; break;
                 case AppSettings.RangeYear: RbRangeYear.IsChecked = true; break;
+                case AppSettings.RangeCustom: RbRangeCustom.IsChecked = true; break;
                 case AppSettings.RangeAll: RbRangeAll.IsChecked = true; break;
                 default: RbRangeWeek.IsChecked = true; break;
             }
@@ -178,6 +182,7 @@ namespace DesktopMemo
             if (RbRangeDay.IsChecked == true) return AppSettings.RangeDay;
             if (RbRangeMonth.IsChecked == true) return AppSettings.RangeMonth;
             if (RbRangeYear.IsChecked == true) return AppSettings.RangeYear;
+            if (RbRangeCustom.IsChecked == true) return AppSettings.RangeCustom;
             if (RbRangeAll.IsChecked == true) return AppSettings.RangeAll;
             return AppSettings.RangeWeek;
         }
@@ -185,8 +190,12 @@ namespace DesktopMemo
         private void UpdateRangeHint()
         {
             if (RangeHint == null) return;
+            if (TbRangeDays != null)
+                TbRangeDays.IsEnabled = SelectedRange() == AppSettings.RangeCustom;
             switch (SelectedRange())
             {
+                case AppSettings.RangeCustom:
+                    RangeHint.Text = "按自定义天数展示到期或已逾期任务（1–3650 天）。"; break;
                 case AppSettings.RangeDay:
                     RangeHint.Text = "展示 1 天内（24 小时）到期或已逾期的任务。"; break;
                 case AppSettings.RangeMonth:
@@ -202,6 +211,8 @@ namespace DesktopMemo
 
         private void Range_Changed(object sender, RoutedEventArgs e)
         {
+            if (TbRangeDays != null)
+                TbRangeDays.IsEnabled = SelectedRange() == AppSettings.RangeCustom;
             if (!_ready) return;
             UpdateRangeHint();
         }
@@ -302,6 +313,7 @@ namespace DesktopMemo
             RbThemeSystem.IsChecked = true;
             UpdateThemeHint();
             RbRangeWeek.IsChecked = true;
+            TbRangeDays.Text = AppSettings.DefaultCustomDays.ToString();
             UpdateRangeHint();
 
             ChkSplitTypography.IsChecked = false;
@@ -329,6 +341,21 @@ namespace DesktopMemo
             ThemeValue = SelectedTheme();
             OpacityPercentValue = AppSettings.NormalizeOpacity(SldOpacity.Value);
             TimelineRangeValue = SelectedRange();
+            if (TimelineRangeValue == AppSettings.RangeCustom)
+            {
+                if (!int.TryParse((TbRangeDays.Text ?? "").Trim(), out var days)
+                    || days < AppSettings.MinCustomDays || days > AppSettings.MaxCustomDays)
+                {
+                    ShowError($"自定义天数需为 {AppSettings.MinCustomDays}–{AppSettings.MaxCustomDays} 之间的整数。");
+                    return;
+                }
+                TimelineCustomDaysValue = days;
+            }
+            else
+            {
+                int.TryParse((TbRangeDays.Text ?? "").Trim(), out var d);
+                TimelineCustomDaysValue = AppSettings.NormalizeCustomDays(d > 0 ? d : (int?)null);
+            }
 
             SplitTypographyValue = ChkSplitTypography.IsChecked == true;
             FontFamilyValue = SelectedFont(CbFontFamily);

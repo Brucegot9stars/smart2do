@@ -18,12 +18,16 @@ namespace DesktopMemo
         public const string ThemeLight = "light";
         public const string ThemeDark = "dark";
 
-        // 时间轴到期范围：日 / 周 / 月 / 年 / 全部（默认 周）
+        // 时间轴到期范围：日 / 周 / 月 / 年 / 自定义天数 / 全部（默认 周）
         public const string RangeDay = "day";
         public const string RangeWeek = "week";
         public const string RangeMonth = "month";
         public const string RangeYear = "year";
+        public const string RangeCustom = "custom";
         public const string RangeAll = "all";
+        public const int DefaultCustomDays = 14;
+        public const int MinCustomDays = 1;
+        public const int MaxCustomDays = 3650;
 
         // 字体 / 字号默认值：内容 12、标题比内容大 2.5（14.5），标题默认加粗
         public const string DefaultFontFamily = "Microsoft YaHei UI, Segoe UI";
@@ -64,8 +68,11 @@ namespace DesktopMemo
         /// <summary>待办标题是否加粗；默认 true。</summary>
         public bool? TitleBold { get; set; }
 
-        /// <summary>时间轴到期范围：day / week / month / year / all；默认 week（一周内到期或已逾期）。</summary>
+        /// <summary>时间轴到期范围：day / week / month / year / custom / all；默认 week（一周内到期或已逾期）。</summary>
         public string TimelineRange { get; set; }
+
+        /// <summary>自定义时间轴范围的天数（1–3650，默认 14）；仅 TimelineRange 为 custom 时生效。</summary>
+        public int? TimelineCustomDays { get; set; }
 
         /// <summary>设置与窗口状态固定存放的目录（%USERPROFILE%\.smart2do）。</summary>
         public static string SettingsDir => TaskBoard.RuntimeDataDir();
@@ -107,24 +114,35 @@ namespace DesktopMemo
         /// <summary>当前生效的时间轴到期范围（day / week / month / year / all，默认 week）。</summary>
         public static string CurrentTimelineRange => NormalizeTimelineRange(_current.TimelineRange);
 
-        /// <summary>时间轴范围对应的显示窗口；all / 非法值返回 null 表示不限制（全部展示）。</summary>
-        public static TimeSpan? TimelineRangeWindow(string range)
+        /// <summary>当前生效的自定义天数（1–3650，默认 14）。</summary>
+        public static int CurrentTimelineCustomDays => NormalizeCustomDays(_current.TimelineCustomDays);
+
+        /// <summary>时间轴范围对应的显示窗口；all 返回 null 表示不限制（全部展示）；custom 按自定义天数。</summary>
+        public static TimeSpan? TimelineRangeWindow(string range, int? customDays = null)
         {
             switch (NormalizeTimelineRange(range))
             {
                 case RangeDay: return TimeSpan.FromDays(1);
                 case RangeMonth: return TimeSpan.FromDays(30);
                 case RangeYear: return TimeSpan.FromDays(365);
+                case RangeCustom: return TimeSpan.FromDays(NormalizeCustomDays(customDays));
                 case RangeAll: return null;
                 default: return TimeSpan.FromDays(7);
             }
         }
 
-        /// <summary>时间轴范围规范化：仅接受 day / week / month / year / all，其余回退 week（默认）。</summary>
+        /// <summary>时间轴范围规范化：仅接受 day / week / month / year / custom / all，其余回退 week（默认）。</summary>
         public static string NormalizeTimelineRange(string range)
         {
             var r = (range ?? "").Trim().ToLowerInvariant();
-            return r == RangeDay || r == RangeMonth || r == RangeYear || r == RangeAll ? r : RangeWeek;
+            return r == RangeDay || r == RangeMonth || r == RangeYear || r == RangeCustom || r == RangeAll ? r : RangeWeek;
+        }
+
+        /// <summary>自定义天数规范化：夹在 1–3650，非法值回退默认 14。</summary>
+        public static int NormalizeCustomDays(int? days)
+        {
+            if (!days.HasValue) return DefaultCustomDays;
+            return Math.Max(MinCustomDays, Math.Min(MaxCustomDays, days.Value));
         }
 
         /// <summary>统一字体（空值回退默认字体）。</summary>
@@ -208,11 +226,11 @@ namespace DesktopMemo
         public static void Save(string dbDir, string logDir, double? opacityPercent = null, string theme = null,
             string fontFamily = null, string titleFontFamily = null, string contentFontFamily = null,
             double? contentFontSize = null, double? titleFontSize = null, bool? splitTypography = null, bool? titleBold = null,
-            string timelineRange = null)
+            string timelineRange = null, int? timelineCustomDays = null)
         {
             WriteFile(SettingsPath, dbDir, logDir, opacityPercent, theme,
                 fontFamily, titleFontFamily, contentFontFamily, contentFontSize, titleFontSize, splitTypography, titleBold,
-                timelineRange);
+                timelineRange, timelineCustomDays);
             _current = ReadFile(SettingsPath);
         }
 
@@ -223,7 +241,7 @@ namespace DesktopMemo
             WriteFile(SettingsPath, _current.DbDir, _current.LogDir, _current.OpacityPercent ?? DefaultOpacityPercent, normalized,
                 _current.FontFamily, _current.TitleFontFamily, _current.ContentFontFamily,
                 _current.ContentFontSize, _current.TitleFontSize, _current.SplitTypography, _current.TitleBold,
-                _current.TimelineRange);
+                _current.TimelineRange, _current.TimelineCustomDays);
             _current = ReadFile(SettingsPath);
         }
 
@@ -301,7 +319,7 @@ namespace DesktopMemo
         public static void WriteFile(string path, string dbDir, string logDir, double? opacityPercent = null, string theme = null,
             string fontFamily = null, string titleFontFamily = null, string contentFontFamily = null,
             double? contentFontSize = null, double? titleFontSize = null, bool? splitTypography = null, bool? titleBold = null,
-            string timelineRange = null)
+            string timelineRange = null, int? timelineCustomDays = null)
         {
             var dir = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
@@ -322,6 +340,7 @@ namespace DesktopMemo
                 SplitTypography = splitTypography ?? false,
                 TitleBold = titleBold ?? true,
                 TimelineRange = NormalizeTimelineRange(timelineRange),
+                TimelineCustomDays = NormalizeCustomDays(timelineCustomDays),
             };
             File.WriteAllText(path, JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
         }

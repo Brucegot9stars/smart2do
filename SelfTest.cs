@@ -349,6 +349,18 @@ namespace DesktopMemo
                 AppSettings.WriteFile(trCfg, null, null, null, null, null, null, null, null, null, null, null, "all");
                 check("时间轴范围：写入 all 后可读回",
                     AppSettings.ReadFile(trCfg).TimelineRange == AppSettings.RangeAll);
+                check("时间轴范围：自定义天数按 1–3650 夹取，非法回退默认 14",
+                    TimeSpan.FromDays(30) == AppSettings.TimelineRangeWindow("custom", 30)
+                    && AppSettings.TimelineRangeWindow("custom", 99999) == TimeSpan.FromDays(3650)
+                    && AppSettings.TimelineRangeWindow("custom", 0) == TimeSpan.FromDays(1)
+                    && AppSettings.TimelineRangeWindow("custom", null) == TimeSpan.FromDays(14)
+                    && AppSettings.NormalizeTimelineRange("custom") == AppSettings.RangeCustom);
+                AppSettings.WriteFile(trCfg, null, null, null, null, null, null, null, null, null, null, null, "custom", 21);
+                check("时间轴范围：写入 custom + 天数后可读回（21 天）",
+                    AppSettings.ReadFile(trCfg).TimelineRange == AppSettings.RangeCustom
+                    && AppSettings.ReadFile(trCfg).TimelineCustomDays == 21
+                    && AppSettings.TimelineRangeWindow(AppSettings.ReadFile(trCfg).TimelineRange,
+                        AppSettings.ReadFile(trCfg).TimelineCustomDays) == TimeSpan.FromDays(21));
 
                 check("配置：数据库文件为 <工作目录>\\smart2do.db，留空走默认目录",
                     AppSettings.DbPathFor(@"D:\Smart2ToData") == Path.Combine(@"D:\Smart2ToData", "smart2do.db")

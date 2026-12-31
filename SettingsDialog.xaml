@@ -317,8 +317,17 @@
                          Tag="month" Margin="6,0,0,0" Checked="Range_Changed"/>
             <RadioButton x:Name="RbRangeYear" Content="年" GroupName="Range" Style="{StaticResource SegToggle}"
                          Tag="year" Margin="6,0,0,0" Checked="Range_Changed"/>
+            <RadioButton x:Name="RbRangeCustom" Content="自定义" GroupName="Range" Style="{StaticResource SegToggle}"
+                         Tag="custom" Margin="6,0,0,0" Checked="Range_Changed"/>
             <RadioButton x:Name="RbRangeAll" Content="全部" GroupName="Range" Style="{StaticResource SegToggle}"
                          Tag="all" Margin="6,0,0,0" Checked="Range_Changed"/>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Margin="0,4,0,2">
+            <TextBlock Text="自定义天数" Foreground="{DynamicResource TextDimBrush}" FontSize="11" VerticalAlignment="Center"/>
+            <TextBox x:Name="TbRangeDays" Style="{StaticResource FieldBox}" Width="68" Margin="8,0,0,0"
+                     MaxLength="4" VerticalContentAlignment="Center"/>
+            <TextBlock Text="天（1–3650，仅选择「自定义」时生效）" Foreground="{DynamicResource TextFaintBrush}"
+                       FontSize="10.5" VerticalAlignment="Center" Margin="6,0,0,0"/>
         </StackPanel>
         <TextBlock x:Name="RangeHint" Foreground="{DynamicResource TextFaintBrush}" FontSize="10.5"
                    TextWrapping="Wrap" Margin="0,2,0,14"/>

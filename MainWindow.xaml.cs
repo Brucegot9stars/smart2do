@@ -670,7 +670,7 @@ namespace DesktopMemo
         /// </summary>
         private static List<TaskItem> SelectVisibleTasks(List<TaskItem> all)
         {
-            var window = AppSettings.TimelineRangeWindow(AppSettings.CurrentTimelineRange);
+            var window = AppSettings.TimelineRangeWindow(AppSettings.CurrentTimelineRange, AppSettings.CurrentTimelineCustomDays);
             return all.Where(t => t.Status == "进行中" || t.Status == "待确认" || t.Status == "已完成")
                       .Where(t => t.Due != null && (t.Delta.TotalSeconds < 0 || window == null || t.Delta <= window.Value))
                       .OrderBy(t => t.Due)
@@ -1131,7 +1131,7 @@ namespace DesktopMemo
                     ApplySettings(dlg.DbDirValue, dlg.LogDirValue, dlg.OpacityPercentValue, dlg.ThemeValue,
                         dlg.FontFamilyValue, dlg.TitleFontFamilyValue, dlg.ContentFontFamilyValue,
                         dlg.ContentFontSizeValue, dlg.TitleFontSizeValue, dlg.SplitTypographyValue, dlg.TitleBoldValue,
-                        dlg.TimelineRangeValue);
+                        dlg.TimelineRangeValue, dlg.TimelineCustomDaysValue);
                 }
             }
             finally
@@ -1147,12 +1147,12 @@ namespace DesktopMemo
         private void ApplySettings(string dbDir, string logDir, double opacityPercent, string theme,
             string fontFamily, string titleFontFamily, string contentFontFamily,
             double contentFontSize, double titleFontSize, bool splitTypography, bool titleBold,
-            string timelineRange)
+            string timelineRange, int timelineCustomDays)
         {
             var oldDbPath = AppSettings.CurrentDbPath;
             AppSettings.Save(dbDir, logDir, opacityPercent, theme,
                 fontFamily, titleFontFamily, contentFontFamily, contentFontSize, titleFontSize, splitTypography, titleBold,
-                timelineRange);
+                timelineRange, timelineCustomDays);
             if (!string.Equals(oldDbPath, AppSettings.CurrentDbPath, StringComparison.OrdinalIgnoreCase))
             {
                 _db = new SqliteStore(AppSettings.CurrentDbPath);
@@ -1162,7 +1162,7 @@ namespace DesktopMemo
             RootBorder.Opacity = AppSettings.CurrentOpacityFactor;
             Typography.Apply();                              // 字体 / 字号 / 标题加粗
             ThemeManager.Apply(AppSettings.CurrentTheme);   // 触发 ThemeChanged → 重新取色刷新
-            Diag.Log($"settings-changed db={AppSettings.CurrentDbPath} log={AppSettings.CurrentLogDir} opacity={AppSettings.CurrentOpacityPercent:0} theme={AppSettings.CurrentTheme} font={AppSettings.CurrentFontFamily} split={AppSettings.CurrentSplitTypography} titleSize={AppSettings.CurrentTitleFontSize:0.#} contentSize={AppSettings.CurrentContentFontSize:0.#} bold={AppSettings.CurrentTitleBold} range={AppSettings.CurrentTimelineRange}");
+            Diag.Log($"settings-changed db={AppSettings.CurrentDbPath} log={AppSettings.CurrentLogDir} opacity={AppSettings.CurrentOpacityPercent:0} theme={AppSettings.CurrentTheme} font={AppSettings.CurrentFontFamily} split={AppSettings.CurrentSplitTypography} titleSize={AppSettings.CurrentTitleFontSize:0.#} contentSize={AppSettings.CurrentContentFontSize:0.#} bold={AppSettings.CurrentTitleBold} range={AppSettings.CurrentTimelineRange} customDays={AppSettings.CurrentTimelineCustomDays}");
             Refresh();
         }
 
