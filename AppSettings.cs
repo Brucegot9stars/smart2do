@@ -74,6 +74,19 @@ namespace DesktopMemo
         /// <summary>自定义时间轴范围的天数（1–3650，默认 14）；仅 TimelineRange 为 custom 时生效。</summary>
         public int? TimelineCustomDays { get; set; }
 
+        /// <summary>
+        /// 番茄计数严厉模式；默认 false（关闭，缺省按有效工时每 25min 折算）。
+        /// 开启后：计时段未满 25min 被中断（暂停 / 切换任务 / 重置 / 取消）不记录番茄数；
+        /// 未满 25min 但任务被完成（停止 / 标记已完成）仍按实际有效工时记录。
+        /// </summary>
+        public bool? StrictPomodoro { get; set; }
+
+        /// <summary>
+        /// 任务编辑页面「空项不展示」；默认 false（展示全部项）。
+        /// 开启后仅展示必填项（事项 / 截止）与当前有内容的可选项；在任务编辑对话框底部勾选后记住。
+        /// </summary>
+        public bool? HideEmptyTaskFields { get; set; }
+
         /// <summary>设置与窗口状态固定存放的目录（%USERPROFILE%\.smart2do）。</summary>
         public static string SettingsDir => TaskBoard.RuntimeDataDir();
 
@@ -116,6 +129,12 @@ namespace DesktopMemo
 
         /// <summary>当前生效的自定义天数（1–3650，默认 14）。</summary>
         public static int CurrentTimelineCustomDays => NormalizeCustomDays(_current.TimelineCustomDays);
+
+        /// <summary>番茄计数严厉模式（默认关闭）。</summary>
+        public static bool CurrentStrictPomodoro => _current.StrictPomodoro ?? false;
+
+        /// <summary>任务编辑页面「空项不展示」（默认 false，即默认展示全部项）。</summary>
+        public static bool CurrentHideEmptyTaskFields => _current.HideEmptyTaskFields ?? false;
 
         /// <summary>时间轴范围对应的显示窗口；all 返回 null 表示不限制（全部展示）；custom 按自定义天数。</summary>
         public static TimeSpan? TimelineRangeWindow(string range, int? customDays = null)
@@ -222,15 +241,26 @@ namespace DesktopMemo
             }
         }
 
-        /// <summary>保存配置（空目录表示使用默认目录；主题/透明度/字体字号缺省按默认值）。</summary>
+        /// <summary>保存配置（空目录表示使用默认目录；主题/透明度/字体字号缺省按默认值；严厉模式默认关闭）。</summary>
         public static void Save(string dbDir, string logDir, double? opacityPercent = null, string theme = null,
             string fontFamily = null, string titleFontFamily = null, string contentFontFamily = null,
             double? contentFontSize = null, double? titleFontSize = null, bool? splitTypography = null, bool? titleBold = null,
-            string timelineRange = null, int? timelineCustomDays = null)
+            string timelineRange = null, int? timelineCustomDays = null, bool? strictPomodoro = null, bool? hideEmptyTaskFields = null)
         {
             WriteFile(SettingsPath, dbDir, logDir, opacityPercent, theme,
                 fontFamily, titleFontFamily, contentFontFamily, contentFontSize, titleFontSize, splitTypography, titleBold,
-                timelineRange, timelineCustomDays);
+                timelineRange, timelineCustomDays, strictPomodoro, hideEmptyTaskFields);
+            _current = ReadFile(SettingsPath);
+        }
+
+        /// <summary>仅更新任务编辑页面的「空项不展示」并保存（保留其余配置）。</summary>
+        public static void SaveHideEmptyTaskFields(bool hideEmpty)
+        {
+            WriteFile(SettingsPath, _current.DbDir, _current.LogDir, _current.OpacityPercent ?? DefaultOpacityPercent,
+                NormalizeTheme(_current.Theme),
+                _current.FontFamily, _current.TitleFontFamily, _current.ContentFontFamily,
+                _current.ContentFontSize, _current.TitleFontSize, _current.SplitTypography, _current.TitleBold,
+                _current.TimelineRange, _current.TimelineCustomDays, _current.StrictPomodoro, hideEmpty);
             _current = ReadFile(SettingsPath);
         }
 
@@ -241,7 +271,8 @@ namespace DesktopMemo
             WriteFile(SettingsPath, _current.DbDir, _current.LogDir, _current.OpacityPercent ?? DefaultOpacityPercent, normalized,
                 _current.FontFamily, _current.TitleFontFamily, _current.ContentFontFamily,
                 _current.ContentFontSize, _current.TitleFontSize, _current.SplitTypography, _current.TitleBold,
-                _current.TimelineRange, _current.TimelineCustomDays);
+                _current.TimelineRange, _current.TimelineCustomDays, _current.StrictPomodoro,
+                _current.HideEmptyTaskFields);
             _current = ReadFile(SettingsPath);
         }
 
@@ -319,7 +350,7 @@ namespace DesktopMemo
         public static void WriteFile(string path, string dbDir, string logDir, double? opacityPercent = null, string theme = null,
             string fontFamily = null, string titleFontFamily = null, string contentFontFamily = null,
             double? contentFontSize = null, double? titleFontSize = null, bool? splitTypography = null, bool? titleBold = null,
-            string timelineRange = null, int? timelineCustomDays = null)
+            string timelineRange = null, int? timelineCustomDays = null, bool? strictPomodoro = null, bool? hideEmptyTaskFields = null)
         {
             var dir = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
@@ -341,6 +372,8 @@ namespace DesktopMemo
                 TitleBold = titleBold ?? true,
                 TimelineRange = NormalizeTimelineRange(timelineRange),
                 TimelineCustomDays = NormalizeCustomDays(timelineCustomDays),
+                StrictPomodoro = strictPomodoro ?? false,
+                HideEmptyTaskFields = hideEmptyTaskFields ?? false,
             };
             File.WriteAllText(path, JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
         }

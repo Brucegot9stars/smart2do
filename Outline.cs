@@ -8,7 +8,7 @@ using System.Windows.Media;
 
 namespace DesktopMemo
 {
-    /// <summary>侧边栏任务大纲的一行：分组标题或任务条目。</summary>
+    /// <summary>侧边栏大纲的一行：分组标题或条目（任务 / 备忘）。</summary>
     public class OutlineItem
     {
         public bool IsGroup { get; set; }
@@ -26,6 +26,8 @@ namespace DesktopMemo
         public string Meta { get; set; } = "";
         public string DueText { get; set; } = "";
         public string Status { get; set; } = "";
+        /// <summary>时间轴分类（task / memo）。</summary>
+        public string Kind { get; set; } = TaskKind.Task;
         public string Detail { get; set; } = "";
         public Brush Accent { get; set; }
         public TextDecorationCollection TitleDecorations { get; set; }
@@ -33,18 +35,26 @@ namespace DesktopMemo
 
     /// <summary>
     /// 把看板任务整理成「按状态分组的大纲 + 关键字过滤」的纯逻辑，界面与自检共用。
-    /// 分组顺序：进行中 / 待确认 / 已完成 / 已废弃，其它状态排在后面。
+    /// 分组顺序：进行中 / 挂起 / 未开始 / 待确认 / 已完成 / 取消，其它状态排在后面。
     /// </summary>
     public static class OutlineBuilder
     {
-        public static readonly string[] StatusOrder = { "进行中", "待确认", "已完成", "已废弃" };
+        public static readonly string[] StatusOrder = TaskStatus.Order;
         private const string GlyphExpanded = "\uE70D";
         private const string GlyphCollapsed = "\uE76C";
 
         public static string NormalizeStatus(string status)
         {
-            var s = (status ?? "").Trim('`', ' ', '\t');
-            return s.Length == 0 ? "未分类" : s;
+            return TaskStatus.Normalize(status);
+        }
+
+        /// <summary>大纲分组键：任务类按状态分组；备忘类单独归入「备忘」分组（没有任务状态）。</summary>
+        public const string MemoGroupKey = "备忘";
+
+        public static string GroupKeyOf(TaskItem t)
+        {
+            if (t == null) return TaskStatus.NotStarted;
+            return TaskKind.Normalize(t.Kind) == TaskKind.Memo ? MemoGroupKey : NormalizeStatus(t.Status);
         }
 
         private static string Clean(string s, int max = 110)
@@ -73,7 +83,7 @@ namespace DesktopMemo
             var hay = string.Join(" ", new[]
             {
                 t.Id, t.Desc, t.Time, t.Place, t.People, t.Task, t.Note, t.Other,
-                t.Owner, t.DueText, t.Proposed, t.Status,
+                t.Owner, t.DueText, t.Proposed, t.Status, TaskKind.Label(t.Kind),
             });
             var tokens = query.Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
             for (int i = 0; i < tokens.Length; i++)
@@ -98,13 +108,13 @@ namespace DesktopMemo
             var groups = new List<string>(StatusOrder);
             foreach (var t in list)
             {
-                var st = NormalizeStatus(t.Status);
+                var st = GroupKeyOf(t);
                 if (!groups.Contains(st)) groups.Add(st);
             }
 
             foreach (var st in groups)
             {
-                var groupTasks = list.Where(t => NormalizeStatus(t.Status) == st)
+                var groupTasks = list.Where(t => GroupKeyOf(t) == st)
                                      .OrderBy(t => t.Due ?? DateTime.MaxValue)
                                      .ThenBy(t => t.Id, StringComparer.Ordinal)
                                      .ToList();
@@ -126,9 +136,14 @@ namespace DesktopMemo
 
         private static OutlineItem ToItem(TaskItem t, DateTime now, IReadOnlyDictionary<string, TaskStyle> styles)
         {
-            string status = NormalizeStatus(t.Status);
-            bool completed = status == "已完成";
-            bool abandoned = status == "已废弃";
+            string kind = TaskKind.Normalize(t.Kind);
+            bool isTask = TaskKind.IsTask(kind);
+            string status = isTask ? NormalizeStatus(t.Status) : "";
+            bool completed = isTask && status == TaskStatus.Completed;
+            bool abandoned = isTask && status == TaskStatus.Cancelled;
+            bool suspended = isTask && status == TaskStatus.Suspended;
+            bool notStarted = isTask && status == TaskStatus.NotStarted;
+            bool pending = isTask && status == TaskStatus.PendingConfirm;
             TimeSpan? delta = t.Due.HasValue ? t.Due.Value - now : (TimeSpan?)null;
 
             string dueLabel = t.Due.HasValue
@@ -144,7 +159,13 @@ namespace DesktopMemo
 
             Brush accent;
             string meta;
-            if (completed)
+            if (!isTask)
+            {
+                // 备忘类：不是待办任务，仅记录；使用类型色，无状态 / 逾期语义
+                accent = TaskStylePalette.BrushOf(TaskStylePalette.ParseColor(TaskKind.Get(kind).DotColor) ?? System.Windows.Media.Colors.Gray);
+                meta = dueLabel + " · 备忘";
+            }
+            else if (completed)
             {
                 accent = doneBrush;
                 meta = dueLabel + " · 已完成";
@@ -152,7 +173,22 @@ namespace DesktopMemo
             else if (abandoned)
             {
                 accent = mutedBrush;
-                meta = dueLabel + " · 已废弃";
+                meta = dueLabel + " · 取消";
+            }
+            else if (suspended)
+            {
+                accent = warnBrush;
+                meta = dueLabel + " · 挂起中";
+            }
+            else if (notStarted)
+            {
+                accent = accentBrush;
+                meta = dueLabel + " · 未开始";
+            }
+            else if (pending)
+            {
+                accent = accentBrush;
+                meta = dueLabel + " · 待确认";
             }
             else if (!delta.HasValue)
             {
@@ -196,11 +232,12 @@ namespace DesktopMemo
                 RawDesc = t.Desc ?? "",
                 DueText = t.DueText ?? "",
                 Status = status,
+                Kind = kind,
                 Title = string.IsNullOrEmpty(t.Id) ? desc : $"{t.Id} · {desc}",
                 Meta = meta,
                 Accent = accent,
-                TitleDecorations = completed ? TextDecorations.Strikethrough : null,
-                Detail = BuildDetail(t, dueLabel, status),
+                TitleDecorations = (completed || abandoned) ? TextDecorations.Strikethrough : null,
+                Detail = BuildDetail(t, dueLabel, isTask ? status : "备忘（仅记录，非任务）"),
             };
             return item;
         }

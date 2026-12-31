@@ -41,6 +41,27 @@ namespace DesktopMemo
         [System.Runtime.InteropServices.DllImport("user32.dll")]
         private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
 
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool BringWindowToTop(IntPtr hWnd);
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+        private static extern uint GetCurrentThreadId();
+
+        private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+        private static readonly IntPtr HWND_NOTOPMOST = new IntPtr(-2);
+
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
         private struct POINT { public int X, Y; }
 
@@ -85,6 +106,9 @@ namespace DesktopMemo
 
         private bool _showDone = true;         // 是否显示已完成任务（默认显示，置灰）
         private int _timelineLayout;           // 时间线树布局：0 左（默认）/ 1 中（左右交替）/ 2 右
+        private string _activeKind = TaskKind.Task;   // 当前时间轴标签页（任务 / 备忘 …）
+        private bool _fusionView;              // 多轴融合查看（默认关闭）
+        private bool _initializingUi;          // 启动恢复状态期间抑制标签页 / 开关事件
         private bool _edgeHideEnabled;         // 贴边隐藏开关（默认关）
         private bool _edgeHidden;              // 当前已收起到边缘
         private bool _edgeArmed;               // 收起后鼠标已离开热区，等待再次靠近才弹出（防止立刻弹回）
@@ -167,6 +191,20 @@ namespace DesktopMemo
         private readonly HashSet<string> _collapsedGroups = new HashSet<string>(StringComparer.Ordinal);
         private DispatcherTimer _outlineNoteTimer;
 
+        // 番茄钟专注（全局同一时间仅一个任务计时）：当前会话 + 顶部状态栏计时器
+        private FocusController _focus;
+        private DispatcherTimer _focusTimer;
+        private bool _closing;
+        // 最小化前窗口状态（还原时用）
+        private WindowState _stateBeforeMinimize = WindowState.Normal;
+        // 最小化后显示的悬浮计时图标（任务代号 + 计时面板 + 继续/暂停、重置、停止 图标按钮；靠边隐藏跟随「贴边隐藏」配置）
+        private FocusDockWindow _dockIcon;
+        private bool _dockIconEnabled = true;   // 最小化悬浮图标开关（默认开启，随 widget_state.json 持久化）
+
+        // 最后完成的任务（卡片上叠加斜向红章印显示耗费番茄数）：随 widget_state.json 持久化
+        private string _lastCompletedTaskId;
+        private double _lastCompletedPomodoro;
+
         // 任务级外观覆盖（自定义颜色 / 手动高亮）：随 widget_state.json 持久化，不写入 Markdown 看板
         private readonly Dictionary<string, TaskStyle> _taskStyles = new Dictionary<string, TaskStyle>(StringComparer.Ordinal);
 
@@ -205,6 +243,29 @@ namespace DesktopMemo
             {
                 _outlineNoteTimer.Stop();
                 if (OutlineNote != null) OutlineNote.Visibility = Visibility.Collapsed;
+            };
+
+            // 番茄钟控制器：状态回调写看板/库并刷新；状态变化时持久化会话并更新顶部状态栏
+            _focus = new FocusController
+            {
+                Db = _db,
+                ApplyStatus = (id, status) => SetStatusBoth(id, status),
+                StrictPomodoro = AppSettings.CurrentStrictPomodoro,
+            };
+            _focus.Changed += () =>
+            {
+                PersistFocusState();
+                UpdateFocusBar();
+            };
+            _focusTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+            _focusTimer.Tick += (_, __) => UpdateFocusTimerText();
+
+            // 记录最小化前的窗口状态，供还原时恢复为普通 / 最大化；
+            // 并用同一套逻辑切换「顶部中央番茄钟栏」与「最小化悬浮计时图标」，保证只显示一处且计时连续
+            StateChanged += (_, __) =>
+            {
+                if (WindowState != WindowState.Minimized) _stateBeforeMinimize = WindowState;
+                UpdateFocusBar();
             };
 
             // 从任务栏/Alt+Tab 重新激活一个已收起的窗口时，直接弹回，避免"激活了却看不见"
@@ -298,6 +359,14 @@ namespace DesktopMemo
         {
             var st = _store.LoadState();
 
+            // 迁移旧数据编码：早期版本备忘条目也写 T 编码，启动时统一改成本类型前缀（备忘 M 开头）
+            try
+            {
+                int migratedIds = _store.NormalizeLegacyIds();
+                if (migratedIds > 0) Diag.Log($"legacy-id-migrated count={migratedIds}");
+            }
+            catch { }
+
             // 默认置顶：状态文件缺省或首次启动时钉住；之后以用户切换结果为准
             _pinned = st.Pinned ?? true;
             ApplyPinState(save: false);
@@ -305,9 +374,21 @@ namespace DesktopMemo
             // 位置/尺寸统一按物理像素恢复并夹回虚拟桌面，避免跨屏/缩放时坐标口径不一致
             RestoreWindowRect(st);
 
+            _initializingUi = true;
+
             // 显示已完成开关：默认开启（已完成项置灰保留）；关闭后隐藏
             _showDone = st.ShowDone ?? true;
             ChkShowDone.IsChecked = _showDone;
+
+            // 时间轴分类标签页（默认任务类）与多轴融合查看开关（默认关闭）
+            _activeKind = TaskKind.Normalize(st.TimelineKind);
+            _fusionView = st.FusionView ?? false;
+            ChkFusion.IsChecked = _fusionView;
+            BuildKindTabs();
+
+            // 最小化悬浮计时图标开关：默认开启（缺省/旧状态文件无该字段时视为开启）
+            _dockIconEnabled = FocusDockLayout.IsDockEnabled(st.DockIcon);
+            ChkDockIcon.IsChecked = _dockIconEnabled;
 
             // 时间线树布局：默认左侧；恢复后同步三段式滑动开关位置与模板
             _timelineLayout = NormalizeTimelineLayout(st.TimelineLayout);
@@ -336,6 +417,14 @@ namespace DesktopMemo
                 }
             }
 
+            // 恢复上次未结束的番茄钟会话（挂起态保持冻结；运行态继续累计）
+            _focus.Restore(st.ActiveFocus, DateTime.Now);
+            UpdateFocusBar();
+
+            // 最后完成的任务（红章印显示耗费番茄数）
+            _lastCompletedTaskId = st.LastCompletedTaskId;
+            _lastCompletedPomodoro = st.LastCompletedPomodoro ?? 0;
+
             // 应用窗口透明度（设置项，40%–100%）
             RootBorder.Opacity = AppSettings.CurrentOpacityFactor;
 
@@ -348,6 +437,7 @@ namespace DesktopMemo
             };
             BeginAnimation(OpacityProperty, fade);
 
+            _initializingUi = false;
             Refresh();
         }
 
@@ -393,6 +483,17 @@ namespace DesktopMemo
 
         private void Window_Closing(object sender, System.ComponentModel.CancelEventArgs e)
         {
+            _closing = true;
+            // 退出时若仍在计时，自动按「暂停」结算计时段并转挂起，避免下次启动时长失真
+            try
+            {
+                if (_focus != null && _focus.Phase == FocusPhase.Running)
+                    _focus.Pause(DateTime.Now);
+            }
+            catch { }
+            _focusTimer?.Stop();
+            try { _dockIcon?.Close(); } catch { }
+            _dockIcon = null;
             ThemeManager.ThemeChanged -= OnThemeChanged;
             SaveState();
         }
@@ -436,8 +537,11 @@ namespace DesktopMemo
                 }
                 s.Pinned = _pinned;
                 s.EdgeHide = _edgeHideEnabled;
+                s.DockIcon = _dockIconEnabled;
                 s.ShowDone = _showDone;
                 s.TimelineLayout = _timelineLayout;
+                s.TimelineKind = _activeKind;
+                s.FusionView = _fusionView;
             });
         }
 
@@ -671,7 +775,7 @@ namespace DesktopMemo
         private static List<TaskItem> SelectVisibleTasks(List<TaskItem> all)
         {
             var window = AppSettings.TimelineRangeWindow(AppSettings.CurrentTimelineRange, AppSettings.CurrentTimelineCustomDays);
-            return all.Where(t => t.Status == "进行中" || t.Status == "待确认" || t.Status == "已完成")
+            return all.Where(t => TaskKind.Normalize(t.Kind) != TaskKind.Task || TaskStatus.IsVisible(t.Status))
                       .Where(t => t.Due != null && (t.Delta.TotalSeconds < 0 || window == null || t.Delta <= window.Value))
                       .OrderBy(t => t.Due)
                       .ToList();
@@ -686,7 +790,7 @@ namespace DesktopMemo
 
             // 数据源：SQLite；数据库不可用时回退到 Markdown
             var allTasks = ReadAllTasks(now);
-            var tasks = SelectVisibleTasks(allTasks);
+            var inRange = SelectVisibleTasks(allTasks);
 
             // 二次核对：如果同步/读取时发现库状态与 Markdown 不一致（例如上一次同步因临时锁失败），以 Markdown 为准再同步一次
             if (UseSqlite() && _db.LastError == null && NeedsMdWinsResync(allTasks))
@@ -696,31 +800,121 @@ namespace DesktopMemo
                 if (UseSqlite() && _db.LastError == null)
                 {
                     allTasks = ReadAllTasks(now);
-                    tasks = SelectVisibleTasks(allTasks);
+                    inRange = SelectVisibleTasks(allTasks);
                 }
             }
-            if (!_showDone) tasks = tasks.Where(t => t.Status != "已完成").ToList();
+            // 分类标签页 / 多轴融合：融合查看开启时合并全部类型；否则只显示当前标签页对应类型的时间轴
+            var tasks = _fusionView
+                ? new List<TaskItem>(inRange)
+                : inRange.Where(t => TaskKind.Normalize(t.Kind) == _activeKind).ToList();
+            // 显示已完成开关仅作用于任务类（备忘类没有状态）
+            if (!_showDone) tasks = tasks.Where(t => TaskKind.Normalize(t.Kind) != TaskKind.Task || t.Status != "已完成").ToList();
             var vms = new List<TaskVm>();
+            string focusId = _focus != null ? _focus.CurrentTaskId : null;
+            bool focusPaused = _focus != null && _focus.Phase == FocusPhase.Suspended;
             for (int i = 0; i < tasks.Count; i++)
             {
                 vms.Add(TaskVm.From(tasks[i], i == 0, i == tasks.Count - 1, StyleFor(tasks[i].Id),
-                    _timelineLayout, i % 2 == 0));
+                    _timelineLayout, i % 2 == 0, focusId, focusPaused, _lastCompletedTaskId, _lastCompletedPomodoro,
+                    AppSettings.CurrentHideEmptyTaskFields, _fusionView));
             }
             Timeline.ItemsSource = vms;
             EmptyHint.Visibility = vms.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            EmptyHint.Text = _fusionView
+                ? "当前时间范围没有到期的任务或备忘"
+                : (_activeKind == TaskKind.Memo ? "当前时间范围没有到期的备忘" : "当前时间范围没有到期任务");
 
             _hasHighlight = false;
             for (int i = 0; i < vms.Count; i++) if (vms[i].IsHighlighted) { _hasHighlight = true; break; }
 
             int active = 0;
-            for (int i = 0; i < vms.Count; i++) if (!vms[i].IsCompleted) active++;
+            for (int i = 0; i < vms.Count; i++) if (vms[i].IsTask && !vms[i].IsCompleted) active++;
             var cn = "日一二三四五六"[(int)now.DayOfWeek];
-            string hint = vms.Count == 0
-                ? (AppSettings.CurrentTimelineRange == AppSettings.RangeAll ? "暂无任务" : "无临期任务")
-                : (active == 0 ? "均已完成" : $"{active} 项临期");
+            string kindWord = _fusionView ? "项" : (TaskKind.Label(_activeKind) + "项");
+            string hint;
+            if (_fusionView)
+                hint = vms.Count == 0 ? (AppSettings.CurrentTimelineRange == AppSettings.RangeAll ? "暂无任务或备忘" : "无临期任务或备忘")
+                    : (active == 0 ? "无待办任务" : $"{active} 项待办");
+            else if (_activeKind == TaskKind.Memo)
+                hint = vms.Count == 0 ? (AppSettings.CurrentTimelineRange == AppSettings.RangeAll ? "暂无备忘" : "无临期备忘") : $"{vms.Count} 项备忘";
+            else
+                hint = vms.Count == 0 ? (AppSettings.CurrentTimelineRange == AppSettings.RangeAll ? "暂无任务" : "无临期任务")
+                    : (active == 0 ? "均已完成" : $"{active} 项临期");
             SubTitle.Text = $"{now.Month}月{now.Day}日 周{cn} · {hint}";
 
+            UpdateKindTabs(inRange);
             UpdateOutline(allTasks, now);
+            UpdateFocusBar();
+        }
+
+        // ------------------------------------------------------------ 时间轴分类标签页 / 多轴融合
+
+        /// <summary>按注册表动态生成时间轴分类标签页（任务 / 备忘 …），后续新增类型自动出现。</summary>
+        private void BuildKindTabs()
+        {
+            if (TimelineTabs == null) return;
+            TimelineTabs.Children.Clear();
+            foreach (var def in TaskKind.All)
+            {
+                var rb = new RadioButton
+                {
+                    Style = (Style)FindResource("KindTab"),
+                    Content = def.Label,
+                    GroupName = "TimelineKind",
+                    Tag = def.Key,
+                    IsChecked = def.Key == _activeKind,
+                    ToolTip = def.Label + "时间轴：" + def.Description,
+                };
+                rb.Checked += KindTab_Checked;
+                TimelineTabs.Children.Add(rb);
+            }
+        }
+
+        private void KindTab_Checked(object sender, RoutedEventArgs e)
+        {
+            if (_initializingUi) return;
+            if (_fusionView) return;
+            if (!(sender is FrameworkElement fe) || !(fe.Tag is string key)) return;
+            key = TaskKind.Normalize(key);
+            if (key == _activeKind) return;
+            _activeKind = key;
+            SaveState();
+            Refresh();
+        }
+
+        private void ChkFusion_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_initializingUi) return;
+            bool on = ChkFusion.IsChecked == true;
+            if (on == _fusionView) return;
+            _fusionView = on;
+            SaveState();
+            Refresh();
+        }
+
+        /// <summary>同步标签页文案（含当前范围内各分类数量）、选中态与启用状态（融合查看时标签页置灰）。</summary>
+        private void UpdateKindTabs(List<TaskItem> inRange)
+        {
+            if (TimelineTabs == null) return;
+            foreach (var obj in TimelineTabs.Children)
+            {
+                if (!(obj is RadioButton rb) || !(rb.Tag is string key)) continue;
+                var def = TaskKind.Get(key);
+                int cnt = 0;
+                if (inRange != null)
+                {
+                    for (int i = 0; i < inRange.Count; i++)
+                    {
+                        var t = inRange[i];
+                        if (TaskKind.Normalize(t.Kind) != key) continue;
+                        if (!_showDone && def.IsTask && t.Status == TaskStatus.Completed) continue;
+                        cnt++;
+                    }
+                }
+                rb.Content = cnt > 0 ? $"{def.Label} {cnt}" : def.Label;
+                rb.IsChecked = key == _activeKind;
+                rb.IsEnabled = !_fusionView;
+            }
         }
 
         // ------------------------------------------------------------ 高亮呼吸（按时间自动 / 右键手动）
@@ -839,6 +1033,8 @@ namespace DesktopMemo
             bool on = ChkEdgeHide.IsChecked == true;
             if (on == _edgeHideEnabled) return;
             _edgeHideEnabled = on;
+            // 最小化悬浮图标是否靠边吸附 / 靠边隐藏跟随主界面的「贴边隐藏」配置
+            _dockIcon?.SetEdgeHideEnabled(on);
             if (on)
             {
                 _edgeTimer.Start();
@@ -856,6 +1052,16 @@ namespace DesktopMemo
                 ClearTopmostBoost();
             }
             SaveState();
+        }
+
+        /// <summary>最小化悬浮计时图标开关：默认开启；关闭后最小化时不再显示悬浮图标（顶部中央栏不受影响）。</summary>
+        private void ChkDockIcon_Changed(object sender, RoutedEventArgs e)
+        {
+            bool on = ChkDockIcon.IsChecked == true;
+            if (on == _dockIconEnabled) return;
+            _dockIconEnabled = on;
+            SaveState();
+            UpdateFocusBar();
         }
 
         private void ClearTopmostBoost()
@@ -988,6 +1194,7 @@ namespace DesktopMemo
         private void TickEdge()
         {
             if (!_edgeHideEnabled || _nativeMoving || _resizing || IsModalBusy) return;
+            if (WindowState == WindowState.Minimized) return;   // 最小化时主窗口已隐藏，不做热区/收起判定
             var (cx, cy) = GetCursorScreenPos();
 
             if (_edgeHidden)
@@ -1131,7 +1338,7 @@ namespace DesktopMemo
                     ApplySettings(dlg.DbDirValue, dlg.LogDirValue, dlg.OpacityPercentValue, dlg.ThemeValue,
                         dlg.FontFamilyValue, dlg.TitleFontFamilyValue, dlg.ContentFontFamilyValue,
                         dlg.ContentFontSizeValue, dlg.TitleFontSizeValue, dlg.SplitTypographyValue, dlg.TitleBoldValue,
-                        dlg.TimelineRangeValue, dlg.TimelineCustomDaysValue);
+                        dlg.TimelineRangeValue, dlg.TimelineCustomDaysValue, dlg.StrictPomodoroValue);
                 }
             }
             finally
@@ -1142,27 +1349,29 @@ namespace DesktopMemo
 
         /// <summary>
         /// 保存配置并立即生效：数据库目录变化时重建连接并重新同步；日志目录 Diag/崩溃日志每次写入时实时读取；
-        /// 明暗风格、窗口透明度与字体字号立即应用到界面。
+        /// 明暗风格、窗口透明度与字体字号立即应用到界面；番茄钟严厉模式立即作用于后续计时段的番茄数结算。
         /// </summary>
         private void ApplySettings(string dbDir, string logDir, double opacityPercent, string theme,
             string fontFamily, string titleFontFamily, string contentFontFamily,
             double contentFontSize, double titleFontSize, bool splitTypography, bool titleBold,
-            string timelineRange, int timelineCustomDays)
+            string timelineRange, int timelineCustomDays, bool strictPomodoro)
         {
             var oldDbPath = AppSettings.CurrentDbPath;
             AppSettings.Save(dbDir, logDir, opacityPercent, theme,
                 fontFamily, titleFontFamily, contentFontFamily, contentFontSize, titleFontSize, splitTypography, titleBold,
-                timelineRange, timelineCustomDays);
+                timelineRange, timelineCustomDays, strictPomodoro, AppSettings.CurrentHideEmptyTaskFields);
             if (!string.Equals(oldDbPath, AppSettings.CurrentDbPath, StringComparison.OrdinalIgnoreCase))
             {
                 _db = new SqliteStore(AppSettings.CurrentDbPath);
+                if (_focus != null) _focus.Db = _db;
                 _dbSyncChecked = false;
                 _lastSyncSig = "";
             }
+            if (_focus != null) _focus.StrictPomodoro = AppSettings.CurrentStrictPomodoro;
             RootBorder.Opacity = AppSettings.CurrentOpacityFactor;
             Typography.Apply();                              // 字体 / 字号 / 标题加粗
             ThemeManager.Apply(AppSettings.CurrentTheme);   // 触发 ThemeChanged → 重新取色刷新
-            Diag.Log($"settings-changed db={AppSettings.CurrentDbPath} log={AppSettings.CurrentLogDir} opacity={AppSettings.CurrentOpacityPercent:0} theme={AppSettings.CurrentTheme} font={AppSettings.CurrentFontFamily} split={AppSettings.CurrentSplitTypography} titleSize={AppSettings.CurrentTitleFontSize:0.#} contentSize={AppSettings.CurrentContentFontSize:0.#} bold={AppSettings.CurrentTitleBold} range={AppSettings.CurrentTimelineRange} customDays={AppSettings.CurrentTimelineCustomDays}");
+            Diag.Log($"settings-changed db={AppSettings.CurrentDbPath} log={AppSettings.CurrentLogDir} opacity={AppSettings.CurrentOpacityPercent:0} theme={AppSettings.CurrentTheme} font={AppSettings.CurrentFontFamily} split={AppSettings.CurrentSplitTypography} titleSize={AppSettings.CurrentTitleFontSize:0.#} contentSize={AppSettings.CurrentContentFontSize:0.#} bold={AppSettings.CurrentTitleBold} range={AppSettings.CurrentTimelineRange} customDays={AppSettings.CurrentTimelineCustomDays} strictPomodoro={AppSettings.CurrentStrictPomodoro}");
             Refresh();
         }
 
@@ -1172,19 +1381,127 @@ namespace DesktopMemo
             IsModalBusy = true;
             try
             {
-                var dlg = new AddTaskDialog { Owner = this };
+                // 添加对话框默认选中当前标签页的分类（标题相应显示「添加任务 / 添加备忘」）
+                var dlg = new AddTaskDialog(defaultKind: _fusionView ? TaskKind.Task : _activeKind) { Owner = this };
                 var ok = dlg.ShowDialog();
                 if (ok == true && dlg.Value != null)
                 {
                     var v = dlg.Value;
+                    string kind = TaskKind.Normalize(v.Kind);
                     var newId = _store.AddTask(v.Matter, v.Time, v.Place, v.People, v.Task, v.Note, v.Other,
-                                               DefaultOwner(), v.Due);
+                                               DefaultOwner(), v.Due, kind);
                     if (newId != null)
                     {
+                        // 新增后切到对应类型的时间轴标签页（融合查看时无需切换），确保新条目可见
+                        if (!_fusionView && _activeKind != kind)
+                        {
+                            _activeKind = kind;
+                            SaveState();
+                        }
                         SyncAfterBoardWrite();   // 同步写入 SQLite
                         Refresh();
+                        Diag.Log($"task-added id={newId} kind={kind}");
                     }
                 }
+            }
+            finally
+            {
+                IsModalBusy = false;
+            }
+        }
+
+        /// <summary>
+        /// 编辑已添加的任务：复用「添加任务」对话框（预填现有六段内容 + 截止时间，标题/按钮改为编辑/保存），
+        /// 确认后按任务 ID 回写看板对应行（保留 ID、责任人、提出日期与状态不变），再同步 SQLite 并刷新界面。
+        /// </summary>
+        private void EditTask(string id)
+        {
+            if (IsModalBusy || string.IsNullOrEmpty(id)) return;
+            TaskItem item = null;
+            try
+            {
+                item = _store.ReadBoardTasks().FirstOrDefault(x => x.Id == id)
+                       ?? _allTasks.FirstOrDefault(x => x.Id == id);
+            }
+            catch { }
+            if (item == null) return;
+
+            IsModalBusy = true;
+            try
+            {
+                var dlg = new AddTaskDialog(item) { Owner = this };
+                if (dlg.ShowDialog() != true || dlg.Value == null) return;
+                var v = dlg.Value;
+                string oldKind = TaskKind.Normalize(item.Kind);
+                string newKind = TaskKind.Normalize(v.Kind);
+                string ownerOverride = null;
+                string focusId = _focus != null ? _focus.CurrentTaskId : null;
+                bool focusing = _focus != null && _focus.IsActive && focusId == id;
+
+                if (newKind != oldKind)
+                {
+                    // 修改类型 → 转表：先分析不兼容条目（状态 / 责任人 / 番茄计时 / 截止时间）
+                    DateTime.TryParse(v.Due, out var editedDue);
+                    var analysis = new TaskItem
+                    {
+                        Id = id, Kind = oldKind,
+                        Desc = v.Matter, Time = v.Time, Place = v.Place, People = v.People, Task = v.Task,
+                        Note = v.Note, Other = v.Other, DueText = v.Due,
+                        Due = editedDue == default(DateTime) ? (DateTime?)null : editedDue,
+                        Owner = item.Owner, Status = item.Status,
+                    };
+                    var incompat = TaskKindConversion.Analyze(analysis, newKind, focusing);
+                    if (incompat.Count > 0)
+                    {
+                        // 不兼容的条目：弹出编辑框（目标类型）修改后确认转换；取消则放弃整个修改
+                        string fromLabel = TaskKind.Label(oldKind);
+                        string toLabel = TaskKind.Label(newKind);
+                        string notice = $"将把 {id} 从「{fromLabel}」表转到「{toLabel}」表，并改用{toLabel}编码（{TaskKind.PrefixOf(newKind)} 开头）。\n" + TaskKindConversion.Describe(incompat);
+                        var conv = new AddTaskDialog(analysis, notice, newKind,
+                            $"转换为「{toLabel}」 — 修改不兼容条目", "确认转换") { Owner = this };
+                        if (conv.ShowDialog() != true || conv.Value == null)
+                        {
+                            Diag.Log($"task-convert-cancelled id={id} from={oldKind} to={newKind}");
+                            return;
+                        }
+                        v = conv.Value;
+                        newKind = TaskKind.Normalize(v.Kind);
+                    }
+
+                    if (focusing && newKind == TaskKind.Memo)
+                    {
+                        // 任务转备忘：自动结束该任务的番茄计时（按重置结算并回到未开始）
+                        try { _focus.Reset(false, DateTime.Now); } catch { }
+                        bool stillFocus = _focus != null && _focus.CurrentTaskId == id && _focus.IsActive;
+                        Diag.Log($"task-convert-focus-reset id={id} active={stillFocus}");
+                    }
+                    if (newKind == TaskKind.Task && string.IsNullOrWhiteSpace(item.Owner))
+                        ownerOverride = DefaultOwner();
+                }
+
+                // 转表时会改用目标类型编码（任务 T / 备忘 M），返回最终编码；失败返回 null
+                string savedId = _store.UpdateTask(id, v.Matter, v.Time, v.Place, v.People, v.Task, v.Note, v.Other,
+                    v.Due, newKind, ownerOverride);
+                if (savedId == null) return;
+                if (newKind != oldKind)
+                {
+                    // 转表后切到目标类型的标签页，便于立刻看到迁移结果（融合查看时无需切换）
+                    if (!_fusionView && _activeKind != newKind)
+                    {
+                        _activeKind = newKind;
+                        SaveState();
+                    }
+                    Diag.Log($"task-kind-changed id={id} newId={savedId} from={oldKind} to={newKind} owner={ownerOverride ?? item.Owner}");
+                }
+                // 正在番茄钟计时的任务改了事项：同步会话里的任务标题，避免耗时记录仍显示旧标题
+                if (_focus != null && _focus.CurrentTaskId == id && _focus.State != null)
+                {
+                    _focus.State.TaskTitle = (v.Matter ?? "").Replace("\n", " ").Trim();
+                    PersistFocusState();
+                }
+                SyncAfterBoardWrite();
+                Refresh();
+                Diag.Log($"task-edited id={savedId}");
             }
             finally
             {
@@ -1206,9 +1523,97 @@ namespace DesktopMemo
 
         // ------------------------------------------------------------ 最小化 / 最大化 / 还原
 
-        private void BtnMin_Click(object sender, RoutedEventArgs e)
+        private void BtnMin_Click(object sender, RoutedEventArgs e) => MinimizeMainWindow();
+
+        /// <summary>
+        /// 最小化主窗口：先退出贴边收起/临时置顶，再交给系统原生最小化——
+        /// 主内容立即隐藏、不占任何屏幕区域、不遮挡其他窗口；任务栏按钮保留为恢复入口。
+        /// </summary>
+        private void MinimizeMainWindow()
         {
+            if (_edgeHidden) ShowFromEdge();
+            _edgeDocked = false;
+            _edgeArmed = false;
+            _edgeSide = EdgeSide.None;
+            _cursorLeftAt = DateTime.MinValue;
+            ClearTopmostBoost();
             try { WindowState = WindowState.Minimized; } catch { }
+            UpdateFocusBar();
+        }
+
+        /// <summary>
+        /// 从最小化恢复窗口：还原最小化前的状态（普通/最大化），
+        /// 按用户的置顶设置恢复层级并把焦点交回主窗口，避免恢复后被别的窗口盖住或一直压着别人。
+        /// </summary>
+        private void RestoreMainWindow()
+        {
+            try
+            {
+                // 先收起最小化时的悬浮计时图标，恢复后只保留窗口顶部中央的番茄钟栏
+                HideFocusDock();
+                var target = _stateBeforeMinimize == WindowState.Maximized
+                    ? WindowState.Maximized
+                    : WindowState.Normal;
+                if (WindowState == WindowState.Minimized) WindowState = target;
+                if (!IsVisible) Show();
+                Topmost = _pinned;
+                UpdateFocusBar();
+                BringToFront();
+                // 状态切换后系统可能稍后才完成激活，下一轮输入优先级再兜底一次焦点
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    try { if (!_closing && WindowState != WindowState.Minimized) BringToFront(); } catch { }
+                }), DispatcherPriority.Input);
+            }
+            catch (Exception ex)
+            {
+                Diag.Log("restore-main-error: " + ex.Message);
+            }
+        }
+
+        /// <summary>
+        /// 把主窗口提到最前并抢回焦点：
+        /// - 已置顶（_pinned）：重申 HWND_TOPMOST；
+        /// - 未置顶：临时 TOPMOST 再降回 NOTOPMOST，只把窗口抬到普通窗口最上层，不长期遮挡其他窗口；
+        /// - Activate/Focus 后再用 SetForegroundWindow 兜底，突破前台锁。
+        /// </summary>
+        private void BringToFront()
+        {
+            if (_hwnd == IntPtr.Zero) return;
+            if (_pinned)
+            {
+                SetWindowPos(_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            }
+            else
+            {
+                SetWindowPos(_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+                SetWindowPos(_hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            }
+            try { Activate(); } catch { }
+            try { Focus(); } catch { }
+            ForceForeground(_hwnd);
+        }
+
+        /// <summary>强制把窗口设为前台（前台锁生效时临时挂接当前前台线程的输入队列）。</summary>
+        private static void ForceForeground(IntPtr hwnd)
+        {
+            try
+            {
+                if (hwnd == IntPtr.Zero || GetForegroundWindow() == hwnd) return;
+                uint fgThread = GetWindowThreadProcessId(GetForegroundWindow(), out _);
+                uint curThread = GetCurrentThreadId();
+                bool attached = fgThread != 0 && fgThread != curThread && AttachThreadInput(curThread, fgThread, true);
+                try
+                {
+                    BringWindowToTop(hwnd);
+                    SetForegroundWindow(hwnd);
+                }
+                finally
+                {
+                    if (attached) AttachThreadInput(curThread, fgThread, false);
+                }
+            }
+            catch { }
         }
 
         private void BtnMax_Click(object sender, RoutedEventArgs e) => ToggleMaximize();
@@ -1364,7 +1769,7 @@ namespace DesktopMemo
             SaveState();
         }
 
-        // ------------------------------------------------------------ 左侧边栏：任务大纲 + 搜索
+        // ------------------------------------------------------------ 左侧边栏：大纲 + 搜索
 
         /// <summary>窗口宽度变化时同步侧边栏宽度：常规保持 244；仅当窗口极窄时收缩，避免内容列被压没。</summary>
         private void RootBorder_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -1424,7 +1829,7 @@ namespace DesktopMemo
             if (BtnSidebar == null) return;
             BtnSidebar.Foreground = _sidebarOpen ? (Brush)FindResource("AccentBrush") : (Brush)FindResource("TextDimBrush");
             BtnSidebar.Content = _sidebarOpen ? "\uE76B" : "\uE700";
-            BtnSidebar.ToolTip = _sidebarOpen ? "收起任务大纲" : "展开任务大纲（搜索任务）";
+            BtnSidebar.ToolTip = _sidebarOpen ? "收起大纲" : "展开大纲（搜索条目）";
         }
 
         private void BtnSidebar_Click(object sender, RoutedEventArgs e) => SetSidebarOpen(!_sidebarOpen);
@@ -1522,7 +1927,7 @@ namespace DesktopMemo
         {
             var keys = new HashSet<string>(StringComparer.Ordinal);
             if (_allTasks != null)
-                foreach (var t in _allTasks) if (t != null) keys.Add(OutlineBuilder.NormalizeStatus(t.Status));
+                foreach (var t in _allTasks) if (t != null) keys.Add(OutlineBuilder.GroupKeyOf(t));
             if (keys.Count == 0) return;
             bool allCollapsed = true;
             foreach (var k in keys) if (!_collapsedGroups.Contains(k)) { allCollapsed = false; break; }
@@ -1541,7 +1946,7 @@ namespace DesktopMemo
             if (BtnOutlineToggleAll == null) return;
             var keys = new HashSet<string>(StringComparer.Ordinal);
             if (_allTasks != null)
-                foreach (var t in _allTasks) if (t != null) keys.Add(OutlineBuilder.NormalizeStatus(t.Status));
+                foreach (var t in _allTasks) if (t != null) keys.Add(OutlineBuilder.GroupKeyOf(t));
             bool allCollapsed = keys.Count > 0;
             foreach (var k in keys) if (!_collapsedGroups.Contains(k)) { allCollapsed = false; break; }
             bool searching = !string.IsNullOrWhiteSpace(OutlineSearch?.Text);
@@ -1559,6 +1964,13 @@ namespace DesktopMemo
             if (!(sender is FrameworkElement fe) || !(fe.DataContext is OutlineItem it) || it.IsGroup) return;
             e.Handled = true;
 
+            // 侧边栏大纲双击任务项：打开编辑任务对话框（单击仍为滚动定位）
+            if (e.ClickCount == 2)
+            {
+                Dispatcher.BeginInvoke(new Action(() => EditTask(it.Id)), DispatcherPriority.Input);
+                return;
+            }
+
             TaskVm target = null;
             var vms = Timeline.ItemsSource as List<TaskVm>;
             if (vms != null)
@@ -1567,7 +1979,10 @@ namespace DesktopMemo
             }
             if (target == null)
             {
-                ShowOutlineNote($"{it.Id} 不在当前时间轴范围内（{it.Status}，范围：{AppSettings.CurrentTimelineRange}）");
+                bool otherKind = !_fusionView && TaskKind.Normalize(it.Kind) != _activeKind;
+                ShowOutlineNote(otherKind
+                    ? $"{it.Id} 属于「{TaskKind.Label(it.Kind)}」时间轴，请切换到「{TaskKind.Label(it.Kind)}」标签页查看"
+                    : $"{it.Id} 不在当前时间轴范围内（{(TaskKind.IsTask(it.Kind) ? it.Status : "备忘")}，范围：{AppSettings.CurrentTimelineRange}）");
                 return;
             }
             SetSidebarOpen(false);
@@ -1586,7 +2001,7 @@ namespace DesktopMemo
         private void OutlineTask_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
         {
             if (!(sender is FrameworkElement fe) || !(fe.DataContext is OutlineItem it) || it.IsGroup) return;
-            var menu = BuildTaskMenu(it.Id, it.Desc, it.RawDesc, it.DueText, it.Status);
+            var menu = BuildTaskMenu(it.Id, it.Desc, it.RawDesc, it.DueText, it.Status, it.Kind);
             menu.PlacementTarget = fe;
             menu.IsOpen = true;
             e.Handled = true;
@@ -1611,35 +2026,23 @@ namespace DesktopMemo
 
         private void Item_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
         {
+            // 点击卡片内的番茄小图标等按钮时保持按钮自身行为，不抢焦点、不改变任务项焦点
+            if (e.OriginalSource is DependencyObject src && IsInsideButton(src)) { e.Handled = true; return; }
             if (sender is FrameworkElement fe && fe.DataContext is TaskVm vm)
             {
-                // 已完成的卡片只是置灰留痕，点击不再触发完成确认
-                if (vm.IsCompleted) { e.Handled = true; return; }
-                // 已有弹窗打开时避免重复触发（Modal 对话框会阻塞消息泵）
-                if (IsModalBusy) { e.Handled = true; return; }
-
-                // 点击完成前先确认，防止误点
-                IsModalBusy = true;
-                bool ok;
+                // 普通单击：仅让被点击的任务项获得键盘焦点。
+                // 不弹「确认已完成」对话框，不改变任务状态，不写看板/数据库，也不触发保存同步等任何业务副作用；
+                // 任务状态变更只发生在番茄钟停止（完成）或右键菜单操作。
                 try
                 {
-                    ok = ConfirmDialog.Ask(new WindowInteropHelper(this).Handle,
-                        $"把「{vm.Id} {Shorten(vm.Title)}」标记为已完成？\n\n误点可在完成后用「撤销」恢复。",
-                        "确认完成");
+                    if (!fe.Focusable) fe.Focusable = true;
+                    if (!fe.Focus()) Keyboard.Focus(fe);
                 }
-                finally
-                {
-                    IsModalBusy = false;
-                }
-
-                if (!ok) { e.Handled = true; return; }
-
-                var old = CurrentStatus(vm.Id);
-                if (SetStatusBoth(vm.Id, "已完成"))
-                {
-                    RememberUndo(vm.Id, old);
-                    e.Handled = true;
-                }
+                catch { /* 聚焦失败不影响主流程 */ }
+                e.Handled = true;
+                // 双击任务卡片：打开编辑任务对话框
+                if (e.ClickCount == 2)
+                    Dispatcher.BeginInvoke(new Action(() => EditTask(vm.Id)), DispatcherPriority.Input);
             }
         }
 
@@ -1648,16 +2051,51 @@ namespace DesktopMemo
         private string CurrentStatus(string id)
         {
             var t = _store.ReadBoardTasks().FirstOrDefault(x => x.Id == id);
-            return t?.Status ?? "进行中";
+            return t?.Status ?? TaskStatus.NotStarted;
         }
 
-        /// <summary>改状态：先写 Markdown 看板（人可读主稿），再同步写入 SQLite，最后刷新界面。</summary>
+        /// <summary>改状态：先同步番茄钟会话（若改的是当前计时任务），再写 Markdown 看板与 SQLite，最后刷新界面。</summary>
         private bool SetStatusBoth(string id, string status)
         {
+            status = TaskStatus.Normalize(status);
+            if (_focus != null && !_focus.ApplyingStatus && _focus.CurrentTaskId == id)
+                _focus.OnStatusChangedExternally(id, status, DateTime.Now);
             bool mdOk = _store.SetStatus(id, status);
             if (mdOk) SyncAfterBoardWrite();
-            Refresh();
+            // 任务完成：记录该任务的耗费番茄数（有效工时 / 25min，两位小数），供时间统计与卡片红章印使用
+            if (mdOk && status == TaskStatus.Completed) RecordTaskCompletion(id);
+            if (!_closing) Refresh();
             return mdOk;
+        }
+
+        /// <summary>
+        /// 记录“最后完成的任务”及其耗费番茄数：
+        /// 从 focus_sessions 汇总该任务有效专注时长折算番茄数（每 25min 一个，保留两位小数），
+        /// 写入 widget_state.json（LastCompletedTaskId / LastCompletedPomodoro / LastCompletedAt），
+        /// 界面据此在最后完成的任务卡片上叠加斜向红章印。
+        /// </summary>
+        private void RecordTaskCompletion(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return;
+            double pomodoro = 0;
+            try
+            {
+                if (UseSqlite()) pomodoro = _db.TaskPomodoroCount(id);
+            }
+            catch { /* 统计失败不影响任务完成 */ }
+            _lastCompletedTaskId = id;
+            _lastCompletedPomodoro = pomodoro;
+            try
+            {
+                _store.UpdateState(s =>
+                {
+                    s.LastCompletedTaskId = id;
+                    s.LastCompletedPomodoro = pomodoro;
+                    s.LastCompletedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+                });
+            }
+            catch { }
+            Diag.Log($"task-completed id={id} pomodoro={PomodoroMath.Format(pomodoro)}");
         }
 
         private static string Shorten(string s)
@@ -1669,26 +2107,75 @@ namespace DesktopMemo
         private void Item_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
         {
             if (!(sender is FrameworkElement fe) || !(fe.DataContext is TaskVm vm)) return;
-            var menu = BuildTaskMenu(vm.Id, vm.RawDesc, vm.RawDesc, vm.DueText, vm.IsCompleted ? "已完成" : "进行中");
+            var menu = BuildTaskMenu(vm.Id, vm.RawDesc, vm.RawDesc, vm.DueText, vm.Status, vm.Kind);
             menu.PlacementTarget = fe;
             menu.IsOpen = true;
             e.Handled = true;
         }
 
-        /// <summary>时间轴卡片与侧边栏大纲共用的右键菜单。</summary>
-        private ContextMenu BuildTaskMenu(string id, string desc, string rawDesc, string dueText, string status)
+        /// <summary>时间轴卡片与侧边栏大纲共用的右键菜单（备忘类没有状态与番茄计时入口）。</summary>
+        private ContextMenu BuildTaskMenu(string id, string desc, string rawDesc, string dueText, string status, string kind = null)
         {
             var menu = new ContextMenu { Style = (Style)FindResource("DarkMenu") };
-            if (status == "已完成")
+            kind = TaskKind.Normalize(kind);
+            bool isTask = TaskKind.IsTask(kind);
+            string kindLabel = TaskKind.Label(kind);
+            if (isTask) status = TaskStatus.Normalize(status);
+            bool currentRunning = isTask && _focus != null && _focus.CurrentTaskId == id && _focus.Phase == FocusPhase.Running;
+            bool currentSuspended = isTask && _focus != null && _focus.CurrentTaskId == id && _focus.Phase == FocusPhase.Suspended;
+
+            // 编辑入口：右键菜单 + 双击卡片/大纲条目（可在编辑框里修改类型触发转表）
+            menu.Items.Add(MakeItem($"编辑{kindLabel}…", () => EditTask(id)));
+
+            if (isTask)
             {
-                // 已完成项：提供恢复入口（左键点击已置灰留痕，不直接弹确认框）
+                // 番茄钟入口：Start With Tomato（当前任务进行中时置灰展示状态）；备忘类不参与番茄计时
+                if (currentRunning)
+                {
+                    var runningItem = MakeItem("番茄专注中…", () => { });
+                    runningItem.IsEnabled = false;
+                    menu.Items.Add(runningItem);
+                }
+                else
+                {
+                    menu.Items.Add(MakeItem(currentSuspended ? "继续番茄专注（Start With Tomato）" : "开始番茄专注（Start With Tomato）",
+                        () => StartTomato(id, desc)));
+                }
+            }
+
+            if (!isTask)
+            {
+                // 备忘类不是任务：没有任务状态操作，直接进入高亮 / 颜色 / 复制等通用菜单
+            }
+            else if (status == TaskStatus.Completed)
+            {
+                // 已完成项：提供恢复入口（左键单击仅聚焦任务项，不改变状态）
                 menu.Items.Add(MakeItem("恢复为进行中", () =>
                 {
-                    SetStatusBoth(id, "进行中");
+                    var old = CurrentStatus(id);
+                    if (SetStatusBoth(id, TaskStatus.InProgress)) RememberUndo(id, old, TaskStatus.InProgress);
                 }));
             }
             else
             {
+                if (status != TaskStatus.InProgress)
+                    menu.Items.Add(MakeItem("标记为进行中", () =>
+                    {
+                        var old = CurrentStatus(id);
+                        if (SetStatusBoth(id, TaskStatus.InProgress)) RememberUndo(id, old, TaskStatus.InProgress);
+                    }));
+                if (status != TaskStatus.Suspended)
+                    menu.Items.Add(MakeItem("标记为挂起", () =>
+                    {
+                        var old = CurrentStatus(id);
+                        if (SetStatusBoth(id, TaskStatus.Suspended)) RememberUndo(id, old, TaskStatus.Suspended);
+                    }));
+                if (status != TaskStatus.NotStarted)
+                    menu.Items.Add(MakeItem("标记为未开始", () =>
+                    {
+                        var old = CurrentStatus(id);
+                        if (SetStatusBoth(id, TaskStatus.NotStarted)) RememberUndo(id, old, TaskStatus.NotStarted);
+                    }));
                 menu.Items.Add(MakeItem("标记为已完成…", () =>
                 {
                     IsModalBusy = true;
@@ -1701,21 +2188,21 @@ namespace DesktopMemo
                     finally { IsModalBusy = false; }
                     if (!ok) return;
                     var old = CurrentStatus(id);
-                    if (SetStatusBoth(id, "已完成")) { RememberUndo(id, old); }
+                    if (SetStatusBoth(id, TaskStatus.Completed)) { RememberUndo(id, old); }
                 }));
-                menu.Items.Add(MakeItem("标记为已废弃…", () =>
+                menu.Items.Add(MakeItem("标记为取消…", () =>
                 {
                     IsModalBusy = true;
                     bool ok;
                     try
                     {
                         ok = ConfirmDialog.Ask(new WindowInteropHelper(this).Handle,
-                            $"把「{id} {Shorten(desc)}」标记为已废弃？", "确认废弃");
+                            $"把「{id} {Shorten(desc)}」标记为取消？", "确认取消");
                     }
                     finally { IsModalBusy = false; }
                     if (!ok) return;
                     var old = CurrentStatus(id);
-                    if (SetStatusBoth(id, "已废弃")) { RememberUndo(id, old); }
+                    if (SetStatusBoth(id, TaskStatus.Cancelled)) { RememberUndo(id, old, TaskStatus.Cancelled); }
                 }));
             }
             // 手动高亮：默认按时间自动（截止前 5 分钟），也可右键强制常亮或关闭
@@ -1841,12 +2328,198 @@ namespace DesktopMemo
             return mi;
         }
 
+        // ------------------------------------------------------------ 番茄钟专注（Start With Tomato）
+
+        /// <summary>Start With Tomato：开始（或继续）指定任务的番茄专注；自动挂起上一个进行中任务。</summary>
+        private void StartTomato(string id, string desc)
+        {
+            if (string.IsNullOrEmpty(id) || IsModalBusy) return;
+            // 仅任务类可触发番茄计时（备忘类仅记录、不参与专注计时）
+            var task = _allTasks.FirstOrDefault(x => x.Id == id);
+            if (task != null && !TaskKind.IsTask(task.Kind)) return;
+            try
+            {
+                _focus.Start(id, (desc ?? "").Replace("\n", " ").Trim(), DateTime.Now);
+                Diag.Log($"focus-start task={id}");
+            }
+            catch (Exception ex)
+            {
+                Diag.Log("focus-start-error: " + ex.Message);
+            }
+        }
+
+        /// <summary>点击时间轴卡片标题旁的番茄小图标：Start With Tomato。</summary>
+        private void TaskTomato_Click(object sender, RoutedEventArgs e)
+        {
+            e.Handled = true;
+            if (sender is FrameworkElement fe && fe.DataContext is TaskVm vm)
+            {
+                if (!vm.IsTask) return;   // 备忘类不参与番茄计时
+                StartTomato(vm.Id, vm.RawDesc);
+            }
+        }
+
+        private void BtnFocusPause_Click(object sender, RoutedEventArgs e) => ToggleFocusPause();
+
+        /// <summary>暂停 / 继续切换（顶部中央栏与最小化悬浮图标的按钮共用）。</summary>
+        private void ToggleFocusPause()
+        {
+            if (_focus == null) return;
+            var now = DateTime.Now;
+            if (_focus.Phase == FocusPhase.Running)
+            {
+                _focus.Pause(now);
+                Diag.Log("focus-pause task=" + _focus.CurrentTaskId);
+            }
+            else if (_focus.Phase == FocusPhase.Suspended)
+            {
+                _focus.Resume(now);
+                Diag.Log("focus-resume task=" + _focus.CurrentTaskId);
+            }
+        }
+
+        private void BtnFocusReset_Click(object sender, RoutedEventArgs e) => ResetFocus(IntPtr.Zero);
+
+        /// <summary>重置本次计时（顶部中央栏与最小化悬浮图标的按钮共用）；owner 为弹窗归属窗口句柄。</summary>
+        private void ResetFocus(IntPtr ownerHwnd)
+        {
+            if (_focus == null || !_focus.IsActive || IsModalBusy) return;
+            IsModalBusy = true;
+            ConfirmDialog.ResetChoice choice;
+            try
+            {
+                var owner = ownerHwnd != IntPtr.Zero ? ownerHwnd : new WindowInteropHelper(this).Handle;
+                choice = ConfirmDialog.AskResetChoice(owner,
+                    "重置当前番茄钟计时：\n\n是(Y)：保持当前状态，仅清空本次计时\n否(N)：回到未开始，并清空本次计时\n取消：不重置",
+                    "重置番茄钟");
+            }
+            finally { IsModalBusy = false; }
+            if (choice == ConfirmDialog.ResetChoice.Cancel) return;
+            _focus.Reset(choice == ConfirmDialog.ResetChoice.KeepStatus, DateTime.Now);
+            Diag.Log($"focus-reset keep={choice == ConfirmDialog.ResetChoice.KeepStatus}");
+        }
+
+        private void BtnFocusStop_Click(object sender, RoutedEventArgs e) => StopFocus();
+
+        /// <summary>停止并标记任务已完成（顶部中央栏与最小化悬浮图标的按钮共用）。</summary>
+        private void StopFocus()
+        {
+            if (_focus == null || !_focus.IsActive) return;
+            var id = _focus.CurrentTaskId;
+            var old = _focus.Phase == FocusPhase.Suspended ? TaskStatus.Suspended : TaskStatus.InProgress;
+            _focus.Stop(DateTime.Now);
+            if (!string.IsNullOrEmpty(id)) RememberUndo(id, old);
+            Diag.Log("focus-stop task=" + id);
+        }
+
+        /// <summary>
+        /// 同步番茄钟专注展示：正常/最大化时固定在标题栏内（与最小化 / 退出按钮同一行高度、水平居中），
+        /// 最小化时只保留桌面悬浮计时图标（FocusDockWindow）；同一时刻只显示一处。
+        /// 计时始终由同一个 _focus 控制器与 _focusTimer 驱动，最小化 / 恢复切换不会重置或重复计时。
+        /// </summary>
+        private void UpdateFocusBar()
+        {
+            if (PomodoroBar == null) return;
+            bool active = _focus != null && _focus.IsActive;
+            bool minimized = WindowState == WindowState.Minimized;
+            bool showBar = active && !minimized;
+            PomodoroBar.Visibility = showBar ? Visibility.Visible : Visibility.Collapsed;
+            // 番茄钟栏在标题栏内水平居中显示时，把应用标题淡出（保留占位，标题栏高度不跳动），避免文字与计时条重叠
+            if (TitleStack != null)
+            {
+                TitleStack.Opacity = showBar ? 0 : 1;
+                TitleStack.IsHitTestVisible = !showBar;
+            }
+            if (!active)
+            {
+                _focusTimer?.Stop();
+                HideFocusDock();
+                return;
+            }
+            if (_focusTimer != null && !_focusTimer.IsEnabled) _focusTimer.Start();
+            var st = _focus.State;
+            FocusTaskCode.Text = st.TaskId;
+            bool paused = _focus.Phase == FocusPhase.Suspended;
+            FocusStatusHint.Text = paused ? "已挂起" : "专注中";
+            BtnFocusPause.Content = paused ? "继续" : "暂停";
+            BtnFocusPause.ToolTip = paused ? "继续：恢复为进行中并开启新计时段" : "暂停：任务转为挂起并记录中断时间";
+            UpdateFocusTimerText();
+            if (minimized && _dockIconEnabled) ShowFocusDock(st.TaskId, paused);
+            else HideFocusDock();
+        }
+
+        private void UpdateFocusTimerText()
+        {
+            if (FocusTimerText == null || _focus == null) return;
+            if (!_focus.IsActive)
+            {
+                _focusTimer?.Stop();
+                HideFocusDock();
+                return;
+            }
+            var text = FocusController.FormatElapsed(_focus.ElapsedSeconds(DateTime.Now));
+            if (FocusTimerText.Text != text) FocusTimerText.Text = text;
+            if (_dockIcon != null && _dockIcon.IsVisible)
+                _dockIcon.UpdateFocus(_focus.CurrentTaskId, text, _focus.Phase == FocusPhase.Suspended);
+        }
+
+        // ------------------------------------------------------------ 最小化悬浮计时图标（吸附屏幕边缘 / 靠边隐藏）
+
+        /// <summary>
+        /// 显示（或刷新）最小化后的悬浮计时图标：任务代号 + 计时面板 + 继续/暂停、重置、停止 三个图标按钮，
+        /// 是否靠边吸附 / 靠边隐藏跟随主界面的「贴边隐藏」配置。
+        /// </summary>
+        private void ShowFocusDock(string taskId, bool paused)
+        {
+            try
+            {
+                if (_closing || _focus == null || !_focus.IsActive) return;
+                if (!_dockIconEnabled) { HideFocusDock(); return; }
+                if (_dockIcon == null)
+                {
+                    _dockIcon = new FocusDockWindow();
+                    _dockIcon.RestoreRequested += RestoreFromFocusDock;
+                    _dockIcon.PauseToggleRequested += ToggleFocusPause;
+                    _dockIcon.ResetRequested += () => ResetFocus(_dockIcon?.Handle ?? IntPtr.Zero);
+                    _dockIcon.StopRequested += StopFocus;
+                }
+                _dockIcon.SetEdgeHideEnabled(_edgeHideEnabled);
+                _dockIcon.ShowForFocus(taskId,
+                    FocusController.FormatElapsed(_focus.ElapsedSeconds(DateTime.Now)), paused);
+            }
+            catch (Exception ex)
+            {
+                Diag.Log("focus-dock-error: " + ex.Message);
+            }
+        }
+
+        /// <summary>隐藏最小化悬浮计时图标（窗口恢复或番茄钟结束时调用，确保同一时刻只显示一处）。</summary>
+        private void HideFocusDock()
+        {
+            try { _dockIcon?.HideDock(); } catch { }
+        }
+
+        /// <summary>单击最小化悬浮计时图标：还原主窗口，随后切回顶部中央番茄钟栏显示。</summary>
+        private void RestoreFromFocusDock()
+        {
+            RestoreMainWindow();
+        }
+
+
+        /// <summary>把当前番茄钟会话写入 widget_state.json（重启后可恢复，空闲时清空）。</summary>
+        private void PersistFocusState()
+        {
+            if (_store == null) return;
+            var snapshot = _focus?.State?.Clone();
+            _store.UpdateState(s => { s.ActiveFocus = snapshot; });
+        }
+
         // ------------------------------------------------------------ 撤销
 
-        private void RememberUndo(string taskId, string oldStatus)
+        private void RememberUndo(string taskId, string oldStatus, string label = TaskStatus.Completed)
         {
             _undo = new UndoRecord { TaskId = taskId, OldStatus = oldStatus, At = DateTime.Now };
-            UndoText.Text = $"已标记 {taskId} 为已完成 · 误点可恢复";
+            UndoText.Text = $"已标记 {taskId} 为{label} · 误点可恢复";
             UndoBar.Visibility = Visibility.Visible;
             _undoTimer.Stop();
             _undoTimer.Start();

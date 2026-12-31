@@ -36,11 +36,21 @@
                       Stroke="{Binding BorderBrush, ElementName=CardBorder}" StrokeThickness="1"
                       HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,15,-6,0"/>
                 <Border x:Name="CardBorder" Style="{StaticResource CardBorderStyle}" Margin="0,0,0,12">
+                    <Grid>
                     <StackPanel>
-                        <TextBlock Text="{Binding Title}" TextWrapping="Wrap" TextDecorations="{Binding TitleDecorations}"
-                                   Style="{StaticResource CardTitleStyle}"
-                                   FontSize="{DynamicResource TaskTitleFontSize}" FontFamily="{DynamicResource TaskTitleFontFamily}"
-                                   FontWeight="{DynamicResource TaskTitleFontWeight}" LineHeight="{DynamicResource TaskTitleLineHeight}"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{Binding Title}" TextWrapping="Wrap" TextDecorations="{Binding TitleDecorations}"
+                                       Style="{StaticResource CardTitleStyle}"
+                                       FontSize="{DynamicResource TaskTitleFontSize}" FontFamily="{DynamicResource TaskTitleFontFamily}"
+                                       FontWeight="{DynamicResource TaskTitleFontWeight}" LineHeight="{DynamicResource TaskTitleLineHeight}"/>
+                            <Button Grid.Column="1" Style="{StaticResource TomatoButton}" Visibility="{Binding TomatoVis}"
+                                    ToolTip="{Binding TomatoTip}" Click="TaskTomato_Click"
+                                    VerticalAlignment="Top" Margin="4,-2,0,0"/>
+                        </Grid>
                         <StackPanel Margin="0,6,0,0">
                             <Grid Margin="0,0,0,2">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -50,7 +60,7 @@
                                            FontSize="{DynamicResource TaskContentFontSize}" FontFamily="{DynamicResource TaskContentFontFamily}"
                                            TextWrapping="Wrap" LineHeight="{DynamicResource TaskContentLineHeight}"/>
                             </Grid>
-                            <Grid Margin="0,0,0,2">
+                            <Grid Margin="0,0,0,2" Visibility="{Binding TimeVis}">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                                 <TextBlock Text="时间" Foreground="{DynamicResource LabelBrush}" FontSize="{DynamicResource TaskContentFontSize}"
                                FontFamily="{DynamicResource TaskContentFontFamily}"/>
@@ -58,7 +68,7 @@
                                            FontSize="{DynamicResource TaskContentFontSize}" FontFamily="{DynamicResource TaskContentFontFamily}"
                                            TextWrapping="Wrap" LineHeight="{DynamicResource TaskContentLineHeight}"/>
                             </Grid>
-                            <Grid Margin="0,0,0,2">
+                            <Grid Margin="0,0,0,2" Visibility="{Binding PlaceVis}">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                                 <TextBlock Text="地点" Foreground="{DynamicResource LabelBrush}" FontSize="{DynamicResource TaskContentFontSize}"
                                FontFamily="{DynamicResource TaskContentFontFamily}"/>
@@ -66,7 +76,7 @@
                                            FontSize="{DynamicResource TaskContentFontSize}" FontFamily="{DynamicResource TaskContentFontFamily}"
                                            TextWrapping="Wrap" LineHeight="{DynamicResource TaskContentLineHeight}"/>
                             </Grid>
-                            <Grid Margin="0,0,0,2">
+                            <Grid Margin="0,0,0,2" Visibility="{Binding PeopleVis}">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                                 <TextBlock Text="人物" Foreground="{DynamicResource LabelBrush}" FontSize="{DynamicResource TaskContentFontSize}"
                                FontFamily="{DynamicResource TaskContentFontFamily}"/>
@@ -74,7 +84,7 @@
                                            FontSize="{DynamicResource TaskContentFontSize}" FontFamily="{DynamicResource TaskContentFontFamily}"
                                            TextWrapping="Wrap" LineHeight="{DynamicResource TaskContentLineHeight}"/>
                             </Grid>
-                            <Grid Margin="0,0,0,2">
+                            <Grid Margin="0,0,0,2" Visibility="{Binding TaskVis}">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                                 <TextBlock Text="任务" Foreground="{DynamicResource LabelBrush}" FontSize="{DynamicResource TaskContentFontSize}"
                                FontFamily="{DynamicResource TaskContentFontFamily}"/>
@@ -82,7 +92,7 @@
                                            FontSize="{DynamicResource TaskContentFontSize}" FontFamily="{DynamicResource TaskContentFontFamily}"
                                            TextWrapping="Wrap" LineHeight="{DynamicResource TaskContentLineHeight}"/>
                             </Grid>
-                            <Grid Margin="0,0,0,2">
+                            <Grid Margin="0,0,0,2" Visibility="{Binding NoteVis}">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                                 <TextBlock Text="注意" Foreground="{DynamicResource LabelBrush}" FontSize="{DynamicResource TaskContentFontSize}"
                                FontFamily="{DynamicResource TaskContentFontFamily}"/>
@@ -90,7 +100,7 @@
                                            FontSize="{DynamicResource TaskContentFontSize}" FontFamily="{DynamicResource TaskContentFontFamily}"
                                            TextWrapping="Wrap" LineHeight="{DynamicResource TaskContentLineHeight}"/>
                             </Grid>
-                            <Grid>
+                            <Grid Visibility="{Binding OtherVis}">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                                 <TextBlock Text="其他" Foreground="{DynamicResource LabelBrush}" FontSize="{DynamicResource TaskContentFontSize}"
                                    FontFamily="{DynamicResource TaskContentFontFamily}"/>
@@ -108,6 +118,25 @@
                                        Margin="8,0,0,0" VerticalAlignment="Center"/>
                         </StackPanel>
                     </StackPanel>
+
+                    <!-- 最后完成任务的斜向红章印：显示耗费番茄数（有效工时 / 25min，保留两位小数） -->
+                    <Border x:Name="PomodoroStamp" Visibility="{Binding StampVis}" IsHitTestVisible="False"
+                            HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,2,2"
+                            RenderTransformOrigin="0.5,0.5" Panel.ZIndex="5">
+                        <Border.RenderTransform>
+                            <RotateTransform Angle="-12"/>
+                        </Border.RenderTransform>
+                        <Border CornerRadius="6" BorderThickness="2" BorderBrush="#C62828" Background="#0FC62828"
+                                Padding="8,3,8,3">
+                            <StackPanel>
+                                <TextBlock Text="耗费番茄" Foreground="#C62828" FontSize="9" FontWeight="Bold"
+                                           HorizontalAlignment="Center"/>
+                                <TextBlock Text="{Binding StampText}" Foreground="#C62828" FontSize="16" FontWeight="Bold"
+                                           FontFamily="Consolas, Microsoft YaHei UI" HorizontalAlignment="Center" Margin="0,-2,0,-2"/>
+                            </StackPanel>
+                        </Border>
+                    </Border>
+                    </Grid>
                 </Border>
             </Grid>
         </DataTemplate>
@@ -116,6 +145,7 @@
         <DataTemplate x:Key="TaskTemplateLeft">
             <Grid x:Name="ItemRoot" Background="Transparent" Margin="10,0,10,0"
                   Opacity="{Binding CardOpacity}"
+                  Focusable="True" KeyboardNavigation.IsTabStop="False" FocusVisualStyle="{x:Null}"
                   MouseLeftButtonUp="Item_MouseLeftButtonUp"
                   MouseRightButtonUp="Item_MouseRightButtonUp">
                 <Grid.ColumnDefinitions>
@@ -140,13 +170,24 @@
 
                 <ContentPresenter Grid.Column="2" Content="{Binding}" ContentTemplate="{StaticResource TaskCardBody}"
                                   Margin="4,0,0,0"/>
+
+                <!-- 键盘焦点指示：单击任务项后仅此项获得焦点（不改变状态、不写数据） -->
+                <Border x:Name="FocusRing" Grid.ColumnSpan="3" Visibility="Collapsed" IsHitTestVisible="False"
+                        CornerRadius="9" BorderThickness="1" BorderBrush="{DynamicResource AccentBrush}" Opacity="0.65"
+                        Margin="-3,2,-3,2"/>
             </Grid>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding IsKeyboardFocused, ElementName=ItemRoot}" Value="True">
+                    <Setter TargetName="FocusRing" Property="Visibility" Value="Visible"/>
+                </DataTrigger>
+            </DataTemplate.Triggers>
         </DataTemplate>
 
         <!-- 右侧时间线树：卡片 · 时间线 · 日期/时间 -->
         <DataTemplate x:Key="TaskTemplateRight">
             <Grid x:Name="ItemRoot" Background="Transparent" Margin="10,0,10,0"
                   Opacity="{Binding CardOpacity}"
+                  Focusable="True" KeyboardNavigation.IsTabStop="False" FocusVisualStyle="{x:Null}"
                   MouseLeftButtonUp="Item_MouseLeftButtonUp"
                   MouseRightButtonUp="Item_MouseRightButtonUp">
                 <Grid.ColumnDefinitions>
@@ -171,13 +212,24 @@
 
                 <ContentPresenter Grid.Column="2" Content="{Binding}" ContentTemplate="{StaticResource TaskDateBlock}"
                                   Width="{DynamicResource TaskDateColumnWidth}" VerticalAlignment="Top" Margin="8,13,0,0"/>
+
+                <!-- 键盘焦点指示：单击任务项后仅此项获得焦点（不改变状态、不写数据） -->
+                <Border x:Name="FocusRing" Grid.ColumnSpan="3" Visibility="Collapsed" IsHitTestVisible="False"
+                        CornerRadius="9" BorderThickness="1" BorderBrush="{DynamicResource AccentBrush}" Opacity="0.65"
+                        Margin="-3,2,-3,2"/>
             </Grid>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding IsKeyboardFocused, ElementName=ItemRoot}" Value="True">
+                    <Setter TargetName="FocusRing" Property="Visibility" Value="Visible"/>
+                </DataTrigger>
+            </DataTemplate.Triggers>
         </DataTemplate>
 
         <!-- 中间时间线树：时间线居中，卡片与日期/时间左右交替 -->
         <DataTemplate x:Key="TaskTemplateCenter">
             <Grid x:Name="ItemRoot" Background="Transparent" Margin="10,0,10,0"
                   Opacity="{Binding CardOpacity}"
+                  Focusable="True" KeyboardNavigation.IsTabStop="False" FocusVisualStyle="{x:Null}"
                   MouseLeftButtonUp="Item_MouseLeftButtonUp"
                   MouseRightButtonUp="Item_MouseRightButtonUp">
                 <Grid.ColumnDefinitions>
@@ -217,7 +269,17 @@
                     <Ellipse Width="5" Height="5" HorizontalAlignment="Center" VerticalAlignment="Top"
                              Margin="0,18,0,0" Style="{StaticResource CardDotInnerStyle}"/>
                 </Grid>
+
+                <!-- 键盘焦点指示：单击任务项后仅此项获得焦点（不改变状态、不写数据） -->
+                <Border x:Name="FocusRing" Grid.RowSpan="2" Grid.ColumnSpan="3" Visibility="Collapsed" IsHitTestVisible="False"
+                        CornerRadius="9" BorderThickness="1" BorderBrush="{DynamicResource AccentBrush}" Opacity="0.65"
+                        Margin="-3,2,-3,2"/>
             </Grid>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding IsKeyboardFocused, ElementName=ItemRoot}" Value="True">
+                    <Setter TargetName="FocusRing" Property="Visibility" Value="Visible"/>
+                </DataTrigger>
+            </DataTemplate.Triggers>
         </DataTemplate>
 
         <!-- 侧边栏大纲条目：分组标题 / 任务条目二选一 -->
@@ -281,6 +343,39 @@
                 </DataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>
+
+        <!-- 时间轴分类标签页（任务 / 备忘 / …，按 TaskKind.All 动态生成） -->
+        <Style x:Key="KindTab" TargetType="{x:Type RadioButton}">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextDimBrush}"/>
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type RadioButton}">
+                        <Border x:Name="Bd" Background="Transparent" Padding="9,3,9,0" Cursor="Hand">
+                            <StackPanel>
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <Border x:Name="Under" Height="2" CornerRadius="1" Background="Transparent" Margin="0,4,0,0"/>
+                            </StackPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                <Setter TargetName="Under" Property="Background" Value="{DynamicResource AccentBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.4"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
 
     <Grid>
@@ -315,14 +410,14 @@
                 <!-- 左上角：侧边栏开关 / 配置 / 明暗快速滑动开关 -->
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button x:Name="BtnSidebar" Style="{StaticResource TitleIconButton}" Content="&#xE700;"
-                            ToolTip="展开任务大纲（搜索任务）" Click="BtnSidebar_Click"/>
+                            ToolTip="展开大纲（搜索条目）" Click="BtnSidebar_Click"/>
                     <Button x:Name="BtnSettings" Style="{StaticResource TitleIconButton}" Content="&#xE713;"
                             ToolTip="配置（目录 / 透明度 / 明暗风格）" Click="BtnSettings_Click" Margin="1,0,0,0"/>
                     <CheckBox x:Name="ChkQuickTheme" Style="{StaticResource SwitchStyle}" Margin="5,0,0,0"
                               VerticalAlignment="Center" ToolTip="明暗风格：浅色 / 深色"
                               Checked="ChkQuickTheme_Changed" Unchecked="ChkQuickTheme_Changed"/>
                 </StackPanel>
-                <StackPanel Grid.Column="1" Margin="5,0,0,0" VerticalAlignment="Center">
+                <StackPanel x:Name="TitleStack" Grid.Column="1" Margin="5,0,0,0" VerticalAlignment="Center">
                     <TextBlock Text="工作备忘" Foreground="{DynamicResource TextBrush}" FontSize="14" FontWeight="SemiBold"
                                TextTrimming="CharacterEllipsis"/>
                     <TextBlock x:Name="SubTitle" Text="" Foreground="{DynamicResource TextFaintBrush}"
@@ -342,20 +437,79 @@
                     <Button x:Name="BtnClose" Style="{StaticResource TitleIconButton}" Content="&#xE8BB;"
                             ToolTip="退出" Click="BtnClose_Click"/>
                 </StackPanel>
+
+                <!-- 番茄钟专注栏：与标题栏窗口按钮同一行、垂直居中对齐，水平居中；随窗口一起显示 / 移动；
+                     显示时代替窗口标题占据标题栏中部（任务代号 + 计时 + 暂停 / 重置 / 停止） -->
+                <Border x:Name="PomodoroBar" Grid.ColumnSpan="3" Visibility="Collapsed"
+                        HorizontalAlignment="Center" VerticalAlignment="Center"
+                        Padding="12,4,12,4" CornerRadius="14"
+                        Background="{DynamicResource CardBackgroundBrush}"
+                        BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1"
+                        ToolTip="番茄钟专注计时 · 位于标题栏中央、随窗口一起显示；窗口最小化后在桌面显示悬浮计时图标">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid Width="18" Height="18" VerticalAlignment="Center" Margin="0,0,7,0">
+                            <Ellipse Width="16" Height="15" Fill="#E5533D" VerticalAlignment="Bottom"/>
+                            <Ellipse Width="5" Height="4" Fill="#4EA85E" VerticalAlignment="Top" HorizontalAlignment="Center"/>
+                        </Grid>
+                        <TextBlock Grid.Column="1" x:Name="FocusTaskCode" Text="T0" Foreground="{DynamicResource AccentBrush}"
+                                   FontSize="14.5" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock x:Name="FocusTimerText" Text="00:00:00" Foreground="{DynamicResource TextBrush}"
+                                       FontFamily="Consolas, Microsoft YaHei UI" FontSize="16" FontWeight="SemiBold"
+                                       VerticalAlignment="Center"/>
+                            <TextBlock x:Name="FocusStatusHint" Text="专注中" Foreground="{DynamicResource TextFaintBrush}"
+                                       FontSize="10.5" VerticalAlignment="Center" Margin="7,0,0,1"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                            <Button x:Name="BtnFocusPause" Content="暂停" Style="{StaticResource MiniButton}"
+                                    FontSize="11.5" Padding="10,3" Click="BtnFocusPause_Click"
+                                    ToolTip="暂停：任务转为挂起并记录中断时间"/>
+                            <Button x:Name="BtnFocusReset" Content="重置" Style="{StaticResource MiniButton}"
+                                    FontSize="11.5" Padding="10,3" Margin="5,0,0,0" Click="BtnFocusReset_Click"
+                                    ToolTip="重置：选择保持当前状态或回到未开始，并清空本次计时"/>
+                            <Button x:Name="BtnFocusStop" Content="停止" Style="{StaticResource MiniButton}"
+                                    FontSize="11.5" Padding="10,3" Margin="5,0,0,0" Click="BtnFocusStop_Click"
+                                    ToolTip="停止：标记为已完成并结算本次专注数据"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
             </Grid>
 
             <!-- 时间轴内容（始终位于内容列，侧边栏展开时窗口加宽推挤而非遮挡） -->
             <Grid Grid.Row="1" Grid.Column="1">
-                <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto"
-                              HorizontalScrollBarVisibility="Disabled" Padding="0,2,4,0" Focusable="False">
-                    <ScrollViewer.Resources>
-                        <Style TargetType="{x:Type ScrollBar}" BasedOn="{StaticResource SlimScrollBar}"/>
-                    </ScrollViewer.Resources>
-                    <ItemsControl x:Name="Timeline" ItemTemplate="{StaticResource TaskTemplateLeft}" Focusable="False"/>
-                </ScrollViewer>
-                <TextBlock x:Name="EmptyHint" Text="近 3 天没有到期任务" Visibility="Collapsed"
-                           Foreground="{DynamicResource TextFaintBrush}" FontSize="11.5"
-                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+                <!-- 时间轴分类标签页（任务 / 备忘 …） + 多轴融合查看开关（默认关闭） -->
+                <Grid Grid.Row="0" Margin="12,0,10,2" Background="Transparent">
+                    <StackPanel x:Name="TimelineTabs" Orientation="Horizontal" VerticalAlignment="Center"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <TextBlock Text="融合查看" Foreground="{DynamicResource TextFaintBrush}" FontSize="8.5"
+                                   VerticalAlignment="Center" Margin="0,0,5,0"/>
+                        <CheckBox x:Name="ChkFusion" Style="{StaticResource SwitchStyle}"
+                                  ToolTip="多轴融合查看（默认关闭）：把各时间轴分类合并到同一时间轴展示，不同分类的卡片用不同颜色的圆圈点区分"
+                                  Checked="ChkFusion_Changed" Unchecked="ChkFusion_Changed"/>
+                    </StackPanel>
+                </Grid>
+                <Grid Grid.Row="1">
+                    <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled" Padding="0,2,4,0" Focusable="False">
+                        <ScrollViewer.Resources>
+                            <Style TargetType="{x:Type ScrollBar}" BasedOn="{StaticResource SlimScrollBar}"/>
+                        </ScrollViewer.Resources>
+                        <ItemsControl x:Name="Timeline" ItemTemplate="{StaticResource TaskTemplateLeft}" Focusable="False"/>
+                    </ScrollViewer>
+                    <TextBlock x:Name="EmptyHint" Text="当前时间范围没有到期任务" Visibility="Collapsed"
+                               Foreground="{DynamicResource TextFaintBrush}" FontSize="11.5"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Grid>
             </Grid>
 
             <!-- 撤销条：最近一次误操作可一键恢复 -->
@@ -378,16 +532,19 @@
                 </Grid>
             </Border>
 
-            <!-- 底部提示（可拖动）；右侧：显示已完成 / 贴边自动隐藏 两个滑动开关 -->
+            <!-- 底部提示（可拖动）；第二行：显示已完成 / 贴边隐藏 / 悬浮图标 三个滑动开关 -->
             <Grid Grid.Row="3" Grid.Column="1" Margin="16,2,10,8" Background="Transparent"
                   MouseLeftButtonDown="Header_MouseLeftButtonDown">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <!-- 时间线树三段式滑动开关：左 / 中（左右交替）/ 右 -->
-                <Border x:Name="TimelineSwitchBar" Width="68" Height="20" CornerRadius="10" VerticalAlignment="Center"
+                <Border x:Name="TimelineSwitchBar" Grid.Row="0" Grid.Column="0" Width="68" Height="20" CornerRadius="10" VerticalAlignment="Center"
                         Background="{DynamicResource SwitchTrackBrush}" BorderBrush="{DynamicResource SwitchBorderBrush}"
                         BorderThickness="1" ToolTip="时间线树位置：左 / 中（左右交替）/ 右">
                     <Grid>
@@ -411,10 +568,11 @@
                         </UniformGrid>
                     </Grid>
                 </Border>
-                <TextBlock Grid.Column="1" Text="单击完成 · 右键更多" Foreground="{DynamicResource TextFaintBrush}" FontSize="8.5"
-                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="6,0,6,0"
-                           HorizontalAlignment="Right" ToolTip="滚轮浏览 · 单击完成 · 右键更多 · 四角缩放"/>
-                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center"
+                <TextBlock Grid.Row="0" Grid.Column="1" Text="单击聚焦 · 双击编辑 · 右键更多" Foreground="{DynamicResource TextFaintBrush}" FontSize="8.5"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="6,0,0,0"
+                           HorizontalAlignment="Right" ToolTip="滚轮浏览 · 单击聚焦任务项 · 双击编辑 · 右键菜单更多操作（编辑 / 状态 / 番茄钟）· 四角缩放"/>
+                <StackPanel Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Orientation="Horizontal"
+                            HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,4,0,0"
                             Background="Transparent">
                     <TextBlock Text="显示已完成" Foreground="{DynamicResource TextFaintBrush}" FontSize="8.5"
                                VerticalAlignment="Center" Margin="0,0,5,0"/>
@@ -424,8 +582,13 @@
                     <TextBlock Text="贴边隐藏" Foreground="{DynamicResource TextFaintBrush}" FontSize="8.5"
                                VerticalAlignment="Center" Margin="10,0,5,0"/>
                     <CheckBox x:Name="ChkEdgeHide" Style="{StaticResource SwitchStyle}"
-                              ToolTip="贴边自动隐藏：拖到屏幕左/右/上边缘后自动收起，鼠标靠近屏幕边缘再弹出"
+                              ToolTip="贴边自动隐藏：拖到屏幕左/右/上边缘后自动收起，鼠标靠近屏幕边缘再弹出；同时控制最小化悬浮计时图标的靠边吸附与靠边隐藏"
                               Checked="ChkEdgeHide_Changed" Unchecked="ChkEdgeHide_Changed"/>
+                    <TextBlock Text="悬浮图标" Foreground="{DynamicResource TextFaintBrush}" FontSize="8.5"
+                               VerticalAlignment="Center" Margin="10,0,5,0"/>
+                    <CheckBox x:Name="ChkDockIcon" Style="{StaticResource SwitchStyle}"
+                              ToolTip="最小化时显示番茄钟悬浮计时图标（默认开启）；关闭后最小化不再显示悬浮图标，恢复窗口后仍在顶部中央显示计时"
+                              Checked="ChkDockIcon_Changed" Unchecked="ChkDockIcon_Changed"/>
                 </StackPanel>
             </Grid>
 
@@ -442,14 +605,14 @@
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
-                    <!-- 标题：任务大纲 + 一键展开/收起全部分类 + 数量 -->
+                    <!-- 标题：大纲 + 一键展开/收起全部分类 + 数量 -->
                     <Grid Margin="12,10,10,4">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="任务大纲" Foreground="{DynamicResource TextBrush}"
+                        <TextBlock Text="大纲" Foreground="{DynamicResource TextBrush}"
                                    FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
                         <Button x:Name="BtnOutlineToggleAll" Grid.Column="1" Style="{StaticResource IconButton}"
                                 FontFamily="Segoe MDL2 Assets" FontSize="8" Width="20" Height="20"
@@ -475,7 +638,7 @@
                                          Foreground="{DynamicResource TextBrush}" CaretBrush="{DynamicResource TextBrush}"
                                          SelectionBrush="{DynamicResource SelectionBrush}" FontSize="11" Padding="0,5,0,5"
                                          TextChanged="OutlineSearch_TextChanged" KeyDown="OutlineSearch_KeyDown"/>
-                                <TextBlock x:Name="SearchPlaceholder" Text="搜索任务（ID / 事项 / 人物…）"
+                                <TextBlock x:Name="SearchPlaceholder" Text="搜索大纲（ID / 编码 / 事项…）"
                                            Foreground="{DynamicResource TextFaintBrush}" FontSize="10.5"
                                            VerticalAlignment="Center" IsHitTestVisible="False"
                                            TextTrimming="CharacterEllipsis"/>

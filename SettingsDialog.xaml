@@ -249,7 +249,7 @@
     <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="700">
     <StackPanel Margin="18,14,18,14">
         <TextBlock Text="配置" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,4"/>
-        <TextBlock Text="数据库与日志目录、窗口透明度、明暗风格、时间轴范围与待办字体字号；目录留空则使用默认目录。"
+        <TextBlock Text="数据库与日志目录、窗口透明度、明暗风格、时间轴范围、待办字体字号与番茄钟严厉模式；目录留空则使用默认目录。"
                    Foreground="{DynamicResource LabelBrush}" FontSize="11" Margin="0,0,0,12"/>
 
         <TextBlock Text="数据库工作目录" Foreground="{DynamicResource LabelBrush}" FontSize="11" Margin="0,0,0,4"/>
@@ -412,6 +412,15 @@
 
         <CheckBox x:Name="ChkTitleBold" Content="待办标题加粗" Style="{StaticResource DarkCheckBox}" Margin="0,8,0,0"/>
         <TextBlock x:Name="TypographyHint" Foreground="{DynamicResource TextFaintBrush}" FontSize="10.5" TextWrapping="Wrap" Margin="0,5,0,6"/>
+
+        <!-- 番茄钟：严厉模式番茄计数（默认关闭） -->
+        <Border Height="1" Background="{DynamicResource DialogFieldBorderBrush}" Opacity="0.6" Margin="0,4,0,10"/>
+        <TextBlock Text="番茄钟" Foreground="{DynamicResource LabelBrush}" FontSize="11" Margin="0,0,0,6"/>
+        <CheckBox x:Name="ChkStrictPomodoro" Content="严厉模式（番茄计数）" Style="{StaticResource DarkCheckBox}"
+                  ToolTip="严厉模式：未满 25 分钟被中断不计番茄数；未满 25 分钟但任务已完成仍记录番茄数"/>
+        <TextBlock x:Name="StrictPomodoroHint" Foreground="{DynamicResource TextFaintBrush}" FontSize="10.5" TextWrapping="Wrap"
+                   Margin="0,5,0,4"
+                   Text="开启后：未满 25 分钟被中断（暂停 / 切换任务 / 重置 / 取消）的计时不记录番茄数；未满 25 分钟但任务已完成（停止 / 标记已完成）仍按实际有效工时记录番茄数。关闭时所有有效工时按每 25 分钟 1 个番茄折算（保留两位小数）。默认关闭。"/>
 
         <TextBlock x:Name="ErrText" Foreground="{DynamicResource ErrorBrush}" FontSize="11" TextWrapping="Wrap"
                    Margin="0,2,0,4" Visibility="Collapsed"/>

@@ -15,6 +15,21 @@ namespace DesktopMemo
         public string StatusHint { get; set; } = "";
         public string RawDesc { get; set; } = "";
         public string DueText { get; set; } = "";
+        /// <summary>时间轴分类（task 任务类 / memo 备忘类）。</summary>
+        public string Kind { get; set; } = TaskKind.Task;
+        /// <summary>是否任务类（可番茄计时、有任务状态、可标记完成）；备忘类为 false。</summary>
+        public bool IsTask { get; set; } = true;
+        /// <summary>时间轴圆圈点外环 / 内点颜色：单轴视图按强调色（备忘类用类型色），融合查看按分类区分颜色。</summary>
+        public Brush DotStroke { get; set; }
+        public Brush DotFill { get; set; }
+        /// <summary>归一后的任务状态（未开始/进行中/挂起/待确认/已完成/取消）。</summary>
+        public string Status { get; set; } = "";
+        /// <summary>是否正在番茄钟专注中。</summary>
+        public bool IsFocusing { get; set; }
+        /// <summary>番茄小图标是否显示（已取消不显示）。</summary>
+        public Visibility TomatoVis { get; set; } = Visibility.Visible;
+        /// <summary>番茄小图标悬停提示。</summary>
+        public string TomatoTip { get; set; } = "开始番茄专注（Start With Tomato）";
         public Brush Accent { get; set; }
         public Visibility TopLineVis { get; set; }
         public Visibility BottomLineVis { get; set; }
@@ -42,6 +57,10 @@ namespace DesktopMemo
         public double CardOpacity { get; set; } = 1.0;
         /// <summary>标题删除线（仅已完成）。</summary>
         public TextDecorationCollection TitleDecorations { get; set; }
+        /// <summary>红章印是否显示（仅“最后完成的任务”卡片显示，斜向红章展示耗费番茄数）。</summary>
+        public Visibility StampVis { get; set; } = Visibility.Collapsed;
+        /// <summary>红章印上的耗费番茄数文本（两位小数，如 1.25）。</summary>
+        public string StampText { get; set; } = "";
 
         // 六段式展示：事项 / 时间 / 地点 / 人物 / 任务 / 注意 / 其他（每项一行）
         public string FieldMatter { get; set; } = "";
@@ -51,6 +70,19 @@ namespace DesktopMemo
         public string FieldTask { get; set; } = "";
         public string FieldNote { get; set; } = "";
         public string FieldOther { get; set; } = "";
+        /// <summary>时间轴卡片上可选项行（时间 / 地点 / 人物 / 任务 / 注意 / 其他）的可见性（「空项不展示」开启且内容为空时折叠）。</summary>
+        public Visibility TimeVis { get; set; } = Visibility.Visible;
+        public Visibility PlaceVis { get; set; } = Visibility.Visible;
+        public Visibility PeopleVis { get; set; } = Visibility.Visible;
+        public Visibility TaskVis { get; set; } = Visibility.Visible;
+        public Visibility NoteVis { get; set; } = Visibility.Visible;
+        public Visibility OtherVis { get; set; } = Visibility.Visible;
+
+        /// <summary>时间轴卡片某字段行的可见性：未开启「空项不展示」时始终展示（空值显示 —）；开启后空项折叠。</summary>
+        public static Visibility FieldRowVis(bool hideEmpty, string rawValue)
+        {
+            return hideEmpty && string.IsNullOrWhiteSpace(rawValue) ? Visibility.Collapsed : Visibility.Visible;
+        }
 
         private static string Human(TimeSpan d)
         {
@@ -74,10 +106,23 @@ namespace DesktopMemo
         /// 生成时间轴卡片视图。<paramref name="timelineLayout"/>：0 左侧时间线、1 中间时间线（左右交替）、2 右侧时间线；
         /// <paramref name="centerLeft"/> 仅在中间布局使用，true 表示本项放左侧列。
         /// </summary>
-        public static TaskVm From(TaskItem t, bool first, bool last, TaskStyle style = null, int timelineLayout = 0, bool centerLeft = false)
+        public static TaskVm From(TaskItem t, bool first, bool last, TaskStyle style = null, int timelineLayout = 0, bool centerLeft = false,
+            string focusTaskId = null, bool focusPaused = false,
+            string lastCompletedTaskId = null, double lastCompletedPomodoro = 0, bool hideEmptyFields = false,
+            bool fusionView = false)
         {
             var delta = t.Delta;
-            bool completed = t.Status == "已完成";
+            string kind = TaskKind.Normalize(t.Kind);
+            bool isTask = TaskKind.IsTask(kind);
+            var kindDef = TaskKind.Get(kind);
+            var kindBrush = TaskStylePalette.BrushOf(TaskStylePalette.ParseColor(kindDef.DotColor) ?? System.Windows.Media.Colors.Gray);
+            // 备忘类没有任务状态：不把空状态归一成「未开始」
+            var status = isTask ? TaskStatus.Normalize(t.Status) : "";
+            bool completed = isTask && status == TaskStatus.Completed;
+            bool cancelled = isTask && status == TaskStatus.Cancelled;
+            // 最后完成的任务：仍处于已完成状态时在卡片上叠加斜向红章印（显示耗费番茄数）
+            bool lastCompleted = completed && !string.IsNullOrEmpty(lastCompletedTaskId) && lastCompletedTaskId == t.Id;
+            bool focusing = !string.IsNullOrEmpty(focusTaskId) && focusTaskId == t.Id;
             var pal = ThemeManager.CurrentPalette;
             var doneBrush = TaskStylePalette.BrushOf(pal.TaskDone);
             var dangerBrush = TaskStylePalette.BrushOf(pal.TaskDanger);
@@ -86,7 +131,13 @@ namespace DesktopMemo
 
             Brush accent;
             string meta;
-            if (completed)
+            if (!isTask)
+            {
+                // 备忘类：非任务、仅记录，不显示逾期 / 剩余 / 状态，使用类型专属颜色
+                accent = kindBrush;
+                meta = "备忘";
+            }
+            else if (completed)
             {
                 accent = doneBrush;
                 meta = "已完成";
@@ -123,10 +174,11 @@ namespace DesktopMemo
 
             var due = t.Due ?? DateTime.Now;
             // 自动高亮：距截止 ≤ 5 分钟（含正好到期），负值（已逾期）不算
-            bool autoHighlight = !completed && delta >= TimeSpan.Zero && delta <= TimeSpan.FromMinutes(5);
-            // 手动设置优先：常亮 / 关闭 / 按时间自动；已完成的项不参与高亮
+            bool autoHighlight = isTask && !completed && delta >= TimeSpan.Zero && delta <= TimeSpan.FromMinutes(5);
+            // 手动设置优先：常亮 / 关闭 / 按时间自动；已完成的项与备忘类不参与自动高亮（备忘类可手动常亮）
             bool highlighted;
             if (completed) highlighted = false;
+            else if (!isTask) highlighted = style?.Highlight == true;
             else if (style?.Highlight == true) highlighted = true;
             else if (style?.Highlight == false) highlighted = false;
             else highlighted = autoHighlight;
@@ -158,10 +210,23 @@ namespace DesktopMemo
                 Meta = meta,
                 DateText = due.ToString("yyyy/MM/dd"),
                 TimeText = due.ToString("HH:mm:ss"),
-                StatusHint = completed ? "" : (t.Status == "待确认" ? "待确认" : ""),
+                StatusHint = !isTask ? "" : (completed ? "" : (status == TaskStatus.PendingConfirm ? TaskStatus.PendingConfirm
+                    : (status == TaskStatus.Suspended ? "已挂起" : (status == TaskStatus.NotStarted ? TaskStatus.NotStarted : "")))),
                 RawDesc = t.Desc,
                 DueText = t.DueText,
+                Status = status,
+                Kind = kind,
+                IsTask = isTask,
+                IsFocusing = focusing,
+                // 备忘类不是任务：不显示番茄按钮，也不触发番茄计时
+                TomatoVis = (cancelled || !isTask) ? Visibility.Collapsed : Visibility.Visible,
+                TomatoTip = focusing
+                    ? (focusPaused ? "已挂起，点击继续番茄专注" : "番茄专注中")
+                    : (status == TaskStatus.Suspended ? "继续番茄专注（Start With Tomato）" : "开始番茄专注（Start With Tomato）"),
                 Accent = accent,
+                // 圆圈点：融合查看时按分类区分颜色（任务 / 备忘各一色）；单轴视图任务类沿用按时间 / 自定义的强调色，备忘类用类型色
+                DotStroke = (fusionView || !isTask) ? kindBrush : accent,
+                DotFill = (fusionView || !isTask) ? kindBrush : accent,
                 DateAlign = dateRight ? HorizontalAlignment.Right : HorizontalAlignment.Left,
                 ArrowLeftVis = arrowLeft ? Visibility.Visible : Visibility.Collapsed,
                 ArrowRightVis = arrowLeft ? Visibility.Collapsed : Visibility.Visible,
@@ -176,8 +241,11 @@ namespace DesktopMemo
                 HighlightBackground = hBackground,
                 HighlightTitle = hTitle,
                 IsCompleted = completed,
-                CardOpacity = completed ? 0.52 : 1.0,
-                TitleDecorations = completed ? TextDecorations.Strikethrough : null,
+                // 已完成整体置灰；最后完成的任务保留较高不透明度，让红章印清晰可见
+                CardOpacity = completed ? (lastCompleted ? 0.94 : 0.52) : (cancelled ? 0.55 : 1.0),
+                TitleDecorations = (completed || cancelled) ? TextDecorations.Strikethrough : null,
+                StampVis = lastCompleted ? Visibility.Visible : Visibility.Collapsed,
+                StampText = lastCompleted ? PomodoroMath.Format(lastCompletedPomodoro) : "",
                 FieldMatter = string.IsNullOrWhiteSpace(t.Desc) ? "—" : Clean(t.Desc, 40),
                 FieldTime = F(t.Time),
                 FieldPlace = F(t.Place),
@@ -185,6 +253,13 @@ namespace DesktopMemo
                 FieldTask = F(t.Task),
                 FieldNote = F(t.Note),
                 FieldOther = F(t.Other),
+                // 「空项不展示」开启时，时间轴卡片上折叠内容为空的项（事项始终展示）
+                TimeVis = FieldRowVis(hideEmptyFields, t.Time),
+                PlaceVis = FieldRowVis(hideEmptyFields, t.Place),
+                PeopleVis = FieldRowVis(hideEmptyFields, t.People),
+                TaskVis = FieldRowVis(hideEmptyFields, t.Task),
+                NoteVis = FieldRowVis(hideEmptyFields, t.Note),
+                OtherVis = FieldRowVis(hideEmptyFields, t.Other),
             };
         }
     }

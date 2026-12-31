@@ -14,10 +14,33 @@ namespace DesktopMemo
         private static extern int MessageBox(IntPtr hWnd, string text, string caption, uint type);
 
         private const uint MB_YESNO = 0x4;
+        private const uint MB_YESNOCANCEL = 0x3;
         private const uint MB_ICONQUESTION = 0x20;
         private const uint MB_SYSTEMMODAL = 0x1000;
         private const uint MB_TOPMOST = 0x40000;
         private const int IDYES = 6;
+        private const int IDNO = 7;
+        private const int IDCANCEL = 2;
+
+        /// <summary>重置番茄钟时的三选一结果。</summary>
+        public enum ResetChoice { Cancel = 0, KeepStatus = 1, BackToNotStarted = 2 }
+
+        /// <summary>三选确认框：是 = 保持当前状态，否 = 回到未开始，取消 = 不重置。</summary>
+        public static ResetChoice AskResetChoice(IntPtr owner, string text, string caption)
+        {
+            try
+            {
+                int r = MessageBox(owner == IntPtr.Zero ? IntPtr.Zero : owner, text, caption,
+                    MB_YESNOCANCEL | MB_ICONQUESTION | MB_SYSTEMMODAL | MB_TOPMOST);
+                if (r == IDYES) return ResetChoice.KeepStatus;
+                if (r == IDNO) return ResetChoice.BackToNotStarted;
+                return ResetChoice.Cancel;
+            }
+            catch
+            {
+                return ResetChoice.Cancel;
+            }
+        }
 
         public static bool Ask(IntPtr owner, string text, string caption)
         {

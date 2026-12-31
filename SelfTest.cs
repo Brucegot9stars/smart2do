@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using Microsoft.Data.Sqlite;
 
 namespace DesktopMemo
 {
@@ -137,6 +139,10 @@ namespace DesktopMemo
             check("状态：ShowDone 缺省为 null（代码按显示已完成处理）", st.LoadState().ShowDone == null);
             st.UpdateState(s => { s.ShowDone = false; });
             check("状态：ShowDone 开关可持久化", st.LoadState().ShowDone == false);
+            // 最小化悬浮计时图标开关：缺省为 null（代码按开启处理），关闭状态可持久化
+            check("状态：DockIcon 缺省为 null（代码按开启处理）", st.LoadState().DockIcon == null);
+            st.UpdateState(s => { s.DockIcon = false; });
+            check("状态：DockIcon 开关可持久化", st.LoadState().DockIcon == false);
             try { File.Delete(statePath); Directory.Delete(dir, true); } catch { }
 
             // 11.5) 运行时数据目录与旧状态迁移：不再写入软件目录/看板目录的 .workbuddy
@@ -190,9 +196,25 @@ namespace DesktopMemo
                 bool rowOk = added != null
                     && added.Desc == "自检事项" && added.Time == "明天 9:00" && added.Place == "会议室 A"
                     && added.People == "张三" && added.Task == "做点什么" && added.Note == "注意带伞" && added.Other == "备注"
-                    && added.Owner == "测试员" && added.DueText == "2026-12-31 18:00" && added.Status == "进行中";
+                    && added.Owner == "测试员" && added.DueText == "2026-12-31 18:00" && added.Status == "未开始";
                 check("AddTask：新增任务写入临时看板且各列解析正确", newId != null && rowOk);
                 say("      (new id = " + newId + ")");
+
+                // 编辑已添加任务：六段内容 + 截止回写，ID / 责任人 / 提出日期 / 状态保持不变
+                string proposed0 = added?.Proposed ?? "";
+                bool editOk = newId != null && ts.UpdateTask(newId, "改后事项", "后天 14:00", "会议室 B", "李四",
+                    "改后任务", "改后注意", "改后备注", "2027-01-05 09:30") == newId;
+                var edited = ts.ReadBoardTasks().Find(t => t.Id == newId);
+                bool editRowOk = edited != null
+                    && edited.Desc == "改后事项" && edited.Time == "后天 14:00" && edited.Place == "会议室 B"
+                    && edited.People == "李四" && edited.Task == "改后任务" && edited.Note == "改后注意"
+                    && edited.Other == "改后备注" && edited.DueText == "2027-01-05 09:30"
+                    && edited.Owner == "测试员" && edited.Proposed == proposed0
+                    && edited.Status == "未开始" && ts.ReadBoardTasks().Count == all.Count;
+                check("UpdateTask：编辑已添加任务回写六段内容与截止，保留 ID / 责任人 / 提出日期 / 状态", editOk && editRowOk);
+                check("UpdateTask：任务不存在时不改动文件并返回 null",
+                    ts.UpdateTask("T99999", "x", "", "", "", "", "", "", "2027-01-01 00:00") == null
+                    && ts.ReadBoardTasks().Count == all.Count);
                 try { Directory.Delete(aDir, true); } catch { }
             }
 
@@ -227,7 +249,17 @@ namespace DesktopMemo
                 var newId = nb.AddTask("同步测试事项", "明天 10:00", "会议室 B", "李四", "同步任务", "无", "无", "测试员", "2027-01-02 10:00");
                 sDb.SyncFromMarkdown(sBoard, "任务看板.md", out _, out _);
                 var added = sDb.ReadBoardTasks(DateTime.Now).Find(t => t.Id == newId);
-                check("SQLite：Markdown 新增任务能同步进库", newId != null && added != null && added.Desc == "同步测试事项" && added.Status == "进行中");
+                check("SQLite：Markdown 新增任务能同步进库", newId != null && added != null && added.Desc == "同步测试事项" && added.Status == "未开始");
+
+                // Markdown 侧编辑任务 → 同步进 SQLite（事项 / 截止更新，状态不变）
+                bool mdEditOk = newId != null && nb.UpdateTask(newId, "同步编辑后事项", "明天 11:00", "会议室 C", "王五",
+                    "同步任务2", "注意2", "备注2", "2027-01-03 11:00") == newId;
+                sDb.SyncFromMarkdown(sBoard, "任务看板.md", out _, out var needEdit);
+                var editedRow = sDb.ReadBoardTasks(DateTime.Now).Find(t => t.Id == newId);
+                check("SQLite：Markdown 编辑任务能同步进库（字段更新、状态保留）",
+                    mdEditOk && !needEdit && editedRow != null && editedRow.Desc == "同步编辑后事项"
+                    && editedRow.Place == "会议室 C" && editedRow.DueText == "2027-01-03 11:00"
+                    && editedRow.Status == "未开始" && editedRow.Owner == "测试员");
 
                 // SQLite 侧改状态 → 同步时检测到「只有库变了」→ 回写 Markdown
                 bool stOk = sDb.UpdateStatus(newId, "已完成");
@@ -236,13 +268,14 @@ namespace DesktopMemo
                 bool expOk = need3 && sDb.ExportToBoard(sBoard);
                 if (need3) sDb.MarkExported(sBoard);
                 string mdStatus2 = new TaskBoard(sBoard).ReadBoardTasks().Find(t => t.Id == newId)?.Status;
-                check("SQLite：库侧状态变更会被检测并回写看板", stOk && need3 && expOk && mdStatus == "进行中" && mdStatus2 == "已完成");
+                check("SQLite：库侧状态变更会被检测并回写看板", stOk && need3 && expOk && mdStatus == "未开始" && mdStatus2 == "已完成");
 
                 // 导出后两边重新一致：再次同步不应再要求回写
                 sDb.SyncFromMarkdown(sBoard, "任务看板.md", out _, out var need4);
                 var afterExp = new TaskBoard(sBoard).ReadBoardTasks().Find(t => t.Id == newId);
                 check("SQLite：导出后看板与库一致（列未丢失、状态保留）",
-                    !need4 && afterExp != null && afterExp.Status == "已完成" && afterExp.DueText == "2027-01-02 10:00" && afterExp.Owner == "测试员");
+                    !need4 && afterExp != null && afterExp.Status == "已完成" && afterExp.DueText == "2027-01-03 11:00" && afterExp.Owner == "测试员"
+                    && afterExp.Desc == "同步编辑后事项" && afterExp.Place == "会议室 C");
 
                 // Markdown 侧删除任务 → 库中同步删除
                 var boardLines = File.ReadAllLines(sBoard, Encoding.UTF8).Where(l => !l.StartsWith("| " + newId + " ")).ToArray();
@@ -277,8 +310,8 @@ namespace DesktopMemo
                     && all[1].Id == "T1" && all[2].Id == "T3"
                     && all[3].IsGroup && all[3].GroupName == "待确认" && all[4].Id == "T5"
                     && all[5].IsGroup && all[5].GroupName == "已完成" && all[6].Id == "T2" && all[6].TitleDecorations != null
-                    && all[7].IsGroup && all[7].GroupName == "已废弃" && all[8].Id == "T4";
-                check("大纲：按状态分组（进行中/待确认/已完成/已废弃）且组内按截止排序", grouped);
+                    && all[7].IsGroup && all[7].GroupName == "取消" && all[8].Id == "T4";
+                check("大纲：按状态分组（进行中/待确认/已完成/取消，旧已废弃归一为取消）且组内按截止排序", grouped);
 
                 var hit = OutlineBuilder.Build(sample, "年终", none, now);
                 check("大纲：搜索「年终」只保留命中的任务与所属分组",
@@ -381,6 +414,45 @@ namespace DesktopMemo
                     tfDefault.FontFamily == AppSettings.DefaultFontFamily
                     && tfDefault.ContentFontSize == 12 && tfDefault.TitleFontSize == 14.5
                     && tfDefault.SplitTypography == false && tfDefault.TitleBold == true);
+                check("配置：番茄计数严厉模式默认关闭（缺省回退 false），可随 settings.json 开启并读回",
+                    new AppSettings().StrictPomodoro == null
+                    && tfDefault.StrictPomodoro == false);
+                AppSettings.WriteFile(cfgPath, null, null, 100, "light", null, null, null, null, null, null, null, null, null, true);
+                check("配置：严厉模式开启后写入 settings.json 可读回 true",
+                    AppSettings.ReadFile(cfgPath).StrictPomodoro == true);
+
+                // 任务编辑页面「空项不展示」：默认展示；勾选后可读写回来，且不影响严厉模式
+                AppSettings.WriteFile(cfgPath, null, null, 100, "light");
+                var tfHideDefault = AppSettings.ReadFile(cfgPath);
+                check("配置：任务编辑页面「空项不展示」默认关闭（默认展示全部项），缺省回退 false",
+                    new AppSettings().HideEmptyTaskFields == null
+                    && tfHideDefault.HideEmptyTaskFields == false);
+                AppSettings.WriteFile(cfgPath, null, null, 100, "light", null, null, null, null, null, null, null, null, null, true, true);
+                var tfHideOn = AppSettings.ReadFile(cfgPath);
+                check("配置：空项不展示开启后写入 settings.json 可读回 true，严厉模式保持不变",
+                    tfHideOn.HideEmptyTaskFields == true && tfHideOn.StrictPomodoro == true);
+                // 时间轴卡片「空项不展示」：默认展示全部项（空值为 —）；开启后仅折叠空项，事项始终展示
+                var hideItem = new TaskItem
+                {
+                    Id = "T1", Desc = "空项测试", Time = "10:00", Place = "", People = "  ", Task = "", Note = "", Other = "",
+                    Due = new DateTime(2026, 12, 31, 18, 0, 0), Delta = TimeSpan.FromHours(2),
+                };
+                var vmShowAll = TaskVm.From(hideItem, true, true, null, 0, false, null, false, null, 0, false);
+                var vmHideEmpty = TaskVm.From(hideItem, true, true, null, 0, false, null, false, null, 0, true);
+                check("时间轴卡片：空项不展示默认关闭时全部字段行展示，空值显示为 —",
+                    vmShowAll.TimeVis == System.Windows.Visibility.Visible && vmShowAll.PlaceVis == System.Windows.Visibility.Visible
+                    && vmShowAll.PeopleVis == System.Windows.Visibility.Visible && vmShowAll.TaskVis == System.Windows.Visibility.Visible
+                    && vmShowAll.NoteVis == System.Windows.Visibility.Visible && vmShowAll.OtherVis == System.Windows.Visibility.Visible
+                    && vmShowAll.FieldPlace == "—" && vmShowAll.FieldPeople == "—");
+                check("时间轴卡片：开启空项不展示后仅折叠空项（事项始终展示，有内容的项保留）",
+                    vmHideEmpty.TimeVis == System.Windows.Visibility.Visible
+                    && vmHideEmpty.PlaceVis == System.Windows.Visibility.Collapsed && vmHideEmpty.PeopleVis == System.Windows.Visibility.Collapsed
+                    && vmHideEmpty.TaskVis == System.Windows.Visibility.Collapsed && vmHideEmpty.NoteVis == System.Windows.Visibility.Collapsed
+                    && vmHideEmpty.OtherVis == System.Windows.Visibility.Collapsed
+                    && vmHideEmpty.FieldMatter == "空项测试" && vmHideEmpty.FieldTime == "10:00"
+                    && TaskVm.FieldRowVis(false, "") == System.Windows.Visibility.Visible
+                    && TaskVm.FieldRowVis(true, "") == System.Windows.Visibility.Collapsed
+                    && TaskVm.FieldRowVis(true, "有内容") == System.Windows.Visibility.Visible);
 
                 check("字体：字号按 0.5 步进并夹在范围内，非法值回退默认",
                     AppSettings.NormalizeFontSize(99, 12, 7, 20) == 20
@@ -523,6 +595,623 @@ namespace DesktopMemo
                     AppSettings.NormalizeTheme(" LIGHT ") == "light"
                     && AppSettings.NormalizeTheme("dark") == "dark"
                     && AppSettings.NormalizeTheme("neon") == "system");
+            }
+
+            // 19) 任务状态体系：推荐六态与兼容映射
+            {
+                check("状态：推荐集合为 未开始/进行中/挂起/待确认/已完成/取消，旧已废弃归一为取消",
+                    TaskStatus.Order.Length == 6
+                    && TaskStatus.Order.Contains("未开始") && TaskStatus.Order.Contains("进行中")
+                    && TaskStatus.Order.Contains("挂起") && TaskStatus.Order.Contains("待确认")
+                    && TaskStatus.Order.Contains("已完成") && TaskStatus.Order.Contains("取消")
+                    && TaskStatus.Normalize("已废弃") == TaskStatus.Cancelled
+                    && TaskStatus.Normalize("") == TaskStatus.NotStarted
+                    && TaskStatus.Normalize(" `进行中` ") == TaskStatus.InProgress
+                    && TaskStatus.IsVisible("未开始") && TaskStatus.IsVisible("挂起")
+                    && !TaskStatus.IsVisible("取消") && !TaskStatus.IsVisible("已废弃"));
+            }
+
+            // 20) 番茄钟：状态机、focus_sessions 记录表、年度/任务统计、会话持久化
+            {
+                var fDir = Path.Combine(Path.GetTempPath(), "deskmemo_focus_selftest_" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(fDir);
+                var fDb = new SqliteStore(Path.Combine(fDir, "smart2do.db"));
+                var statusCalls = new System.Collections.Generic.List<string>();
+                var fc = new FocusController { Db = fDb, ApplyStatus = (id, st) => statusCalls.Add(id + ":" + st) };
+                var t0 = new DateTime(2026, 3, 1, 9, 0, 0);
+
+                fc.Start("T1", "写方案", t0);
+                var r1 = fDb.ReadFocusRecords("T1");
+                check("番茄钟：Start With Tomato 进入进行中并开启计时段，写入 focus_sessions",
+                    fc.Phase == FocusPhase.Running && fc.CurrentTaskId == "T1"
+                    && statusCalls.Contains("T1:进行中")
+                    && r1.Count == 1 && r1[0].StartedAt == t0 && r1[0].EndedAt == null
+                    && r1[0].EndReason == "running" && r1[0].SegmentNo == 1 && r1[0].Day == "2026-03-01");
+                check("番茄钟：计时按当前段时间实时累计，格式化 HH:mm:ss",
+                    (int)fc.ElapsedSeconds(t0.AddSeconds(90)) == 90
+                    && FocusController.FormatElapsed(3661) == "01:01:01"
+                    && FocusController.FormatElapsed(-5) == "00:00:00");
+
+                fc.Pause(t0.AddMinutes(10));   // 本段 600 秒
+                var recPaused = fDb.ReadFocusRecords("T1")[0];
+                check("番茄钟：暂停转为挂起并记录中断时间与本段时长",
+                    fc.Phase == FocusPhase.Suspended && statusCalls.Contains("T1:挂起")
+                    && recPaused.EndReason == "paused" && (int)recPaused.DurationSeconds == 600
+                    && recPaused.SuspendStartedAt == t0.AddMinutes(10) && recPaused.EndedAt == t0.AddMinutes(10));
+
+                fc.Resume(t0.AddMinutes(12));  // 挂起中断 120 秒
+                var recsAfterResume = fDb.ReadFocusRecords("T1");
+                check("番茄钟：继续后开启新计时段并补写挂起中断时长",
+                    fc.Phase == FocusPhase.Running && recsAfterResume.Count == 2
+                    && recsAfterResume[0].ResumedAt == t0.AddMinutes(12) && (int)recsAfterResume[0].SuspendSeconds == 120
+                    && recsAfterResume[1].StartReason == "resume" && recsAfterResume[1].SegmentNo == 2);
+                check("番茄钟：恢复后累计时长包含之前计时段",
+                    (int)fc.ElapsedSeconds(t0.AddMinutes(13)) == 660);
+
+                fc.Start("T2", "另一个任务", t0.AddMinutes(15));   // T1 第二段 180 秒，自动挂起
+                var t1Recs = fDb.ReadFocusRecords("T1");
+                check("番茄钟：启动新任务自动挂起上一个进行中任务并保存当前计时段",
+                    fc.CurrentTaskId == "T2" && fc.Phase == FocusPhase.Running
+                    && statusCalls[statusCalls.Count - 1] == "T2:进行中"
+                    && t1Recs.Count == 2 && t1Recs[1].EndReason == "switched"
+                    && (int)t1Recs[1].DurationSeconds == 180
+                    && t1Recs[1].SuspendStartedAt == t0.AddMinutes(15));
+
+                fc.Reset(true, t0.AddMinutes(16)); // T2 第一段 60 秒；保持进行中并从零继续
+                var t2Recs = fDb.ReadFocusRecords("T2");
+                check("番茄钟：重置保持当前状态（写入记录并清空本次计时）",
+                    fc.Phase == FocusPhase.Running && fc.CurrentTaskId == "T2"
+                    && (int)fc.ElapsedSeconds(t0.AddMinutes(16).AddSeconds(10)) == 10
+                    && t2Recs.Count == 2 && t2Recs[0].EndReason == "reset"
+                    && (int)t2Recs[0].DurationSeconds == 60 && t2Recs[1].StartReason == "reset_keep");
+
+                fc.Reset(false, t0.AddMinutes(17)); // 回到未开始
+                var t2Recs2 = fDb.ReadFocusRecords("T2");
+                check("番茄钟：重置回到未开始并结束会话",
+                    fc.Phase == FocusPhase.Idle && fc.CurrentTaskId == null
+                    && statusCalls.Contains("T2:未开始")
+                    && t2Recs2[t2Recs2.Count - 1].EndReason == "reset");
+
+                fc.Start("T3", "三号任务", t0.AddHours(2));
+                fc.Stop(t0.AddHours(2).AddSeconds(300));
+                var t3Recs = fDb.ReadFocusRecords("T3");
+                check("番茄钟：停止标记已完成并结算数据",
+                    fc.Phase == FocusPhase.Idle && statusCalls.Contains("T3:已完成")
+                    && t3Recs.Count == 1 && t3Recs[0].EndReason == "stopped"
+                    && (int)t3Recs[0].DurationSeconds == 300
+                    && t3Recs[0].EndedAt == t0.AddHours(2).AddSeconds(300));
+
+                var daySums = fDb.SummarizeFocusByDay(2026);
+                var taskSums = fDb.SummarizeFocusByTask(2026);
+                check("耗时统计：可按日 / 按任务汇总，并支持年度过滤",
+                    daySums.Count == 1 && daySums[0].Day == "2026-03-01"
+                    && (int)daySums[0].TotalSeconds == 1200
+                    && (int)fDb.TotalFocusSeconds(2026) == 1200
+                    && taskSums.Exists(x => x.TaskId == "T1" && (int)x.TotalSeconds == 780 && x.Segments == 2)
+                    && taskSums.Exists(x => x.TaskId == "T2" && (int)x.TotalSeconds == 120 && x.Segments == 2)
+                    && taskSums.Exists(x => x.TaskId == "T3" && (int)x.TotalSeconds == 300)
+                    && fDb.SummarizeFocusByTask(2025).Count == 0
+                    && fDb.TotalFocusSeconds(2025) == 0);
+
+                // 耗费番茄数：有效工时每 25min（1500s）折算 1 个番茄，保留两位小数；记录在时间统计表 focus_sessions.pomodoro_count
+                check("番茄钟：有效工时按 25min 折算番茄数并保留两位小数",
+                    PomodoroMath.Count(1500) == 1.0
+                    && PomodoroMath.Count(3750) == 2.5
+                    && PomodoroMath.Count(0) == 0
+                    && PomodoroMath.Count(-30) == 0
+                    && PomodoroMath.Format(PomodoroMath.Count(600)) == "0.40"
+                    && PomodoroMath.Format(PomodoroMath.Count(100)) == "0.07"
+                    && PomodoroMath.Format(PomodoroMath.Count(3333)) == "2.22"
+                    && PomodoroMath.Format(0) == "0.00"
+                    && PomodoroMath.Format(2.5) == "2.50");
+                var pomoRecsT1 = fDb.ReadFocusRecords("T1");
+                var pomoRecsT3 = fDb.ReadFocusRecords("T3");
+                check("番茄钟：时间统计表每段记录耗费番茄数（duration_seconds / 1500，两位小数）",
+                    pomoRecsT1.Count == 2
+                    && PomodoroMath.Format(pomoRecsT1[0].PomodoroCount) == "0.40"
+                    && PomodoroMath.Format(pomoRecsT1[1].PomodoroCount) == "0.12"
+                    && pomoRecsT3.Count == 1
+                    && PomodoroMath.Format(pomoRecsT3[0].PomodoroCount) == "0.20");
+                check("番茄钟：任务完成后的耗费番茄数按有效总工时汇总（T1 780s=0.52、T2 120s=0.08、T3 300s=0.20）",
+                    PomodoroMath.Format(fDb.TaskPomodoroCount("T1")) == "0.52"
+                    && PomodoroMath.Format(fDb.TaskPomodoroCount("T2")) == "0.08"
+                    && PomodoroMath.Format(fDb.TaskPomodoroCount("T3")) == "0.20"
+                    && PomodoroMath.Format(fDb.TaskPomodoroCount("T9")) == "0.00"
+                    && taskSums.Exists(x => x.TaskId == "T1" && PomodoroMath.Format(x.PomodoroCount) == "0.52")
+                    && taskSums.Exists(x => x.TaskId == "T2" && PomodoroMath.Format(x.PomodoroCount) == "0.08")
+                    && taskSums.Exists(x => x.TaskId == "T3" && PomodoroMath.Format(x.PomodoroCount) == "0.20"));
+
+                // 严厉模式番茄计数：未满 25min 被中断不记录，未满 25min 被完成仍记录
+                check("番茄钟：严厉模式折算规则（关闭按工时；开启后中断未满25min记0、完成照记、满25min照记）",
+                    PomodoroMath.CountForSegment(600, "paused", false) == 0.40
+                    && PomodoroMath.CountForSegment(600, "stopped", false) == 0.40
+                    && PomodoroMath.CountForSegment(600, "paused", true) == 0
+                    && PomodoroMath.CountForSegment(1499, "paused", true) == 0
+                    && PomodoroMath.CountForSegment(1499, "switched", true) == 0
+                    && PomodoroMath.CountForSegment(1499, "reset", true) == 0
+                    && PomodoroMath.CountForSegment(1500, "paused", true) == 1.0
+                    && PomodoroMath.CountForSegment(3000, "switched", true) == 2.0
+                    && PomodoroMath.CountForSegment(600, "stopped", true) == 0.40
+                    && PomodoroMath.CountForSegment(100, "stopped", true) == 0.07
+                    && PomodoroMath.CountForSegment(0, "stopped", true) == 0);
+                var sDb = new SqliteStore(Path.Combine(fDir, "strict_focus.db"));
+                var sc = new FocusController { Db = sDb, ApplyStatus = (id, st) => { }, StrictPomodoro = true };
+                var s0 = new DateTime(2026, 4, 1, 9, 0, 0);
+                // S1：10min 暂停（中断→0）→ 继续 30min 暂停（满 25min→1.20）→ 挂起中停止（完成，仍 1.20）
+                sc.Start("S1", "严厉一", s0);
+                sc.Pause(s0.AddMinutes(10));
+                sc.Resume(s0.AddMinutes(11));
+                sc.Pause(s0.AddMinutes(41));
+                sc.Stop(s0.AddMinutes(42));
+                var s1Recs = sDb.ReadFocusRecords("S1");
+                check("番茄钟：严厉模式下未满 25min 被中断（暂停 / 切换 / 重置）记 0，满 25min 计时段照常折算",
+                    s1Recs.Count == 2
+                    && s1Recs[0].EndReason == "paused" && PomodoroMath.Format(s1Recs[0].PomodoroCount) == "0.00"
+                    && s1Recs[1].EndReason == "stopped" && PomodoroMath.Format(s1Recs[1].PomodoroCount) == "1.20"
+                    && PomodoroMath.Format(sDb.TaskPomodoroCount("S1")) == "1.20"
+                    && sDb.SummarizeFocusByTask(2026).Any(x => x.TaskId == "S1" && PomodoroMath.Format(x.PomodoroCount) == "1.20"));
+                // S2：未满 25min 先暂停（0），挂起中直接停止（完成）→ 该段重新结算记录 0.40
+                sc.Start("S2", "严厉二", s0.AddHours(1));
+                sc.Pause(s0.AddHours(1).AddMinutes(10));
+                var s2AfterPause = sDb.ReadFocusRecords("S2");
+                sc.Stop(s0.AddHours(1).AddMinutes(12));
+                var s2Recs = sDb.ReadFocusRecords("S2");
+                check("番茄钟：严厉模式下未满 25min 挂起后直接完成（停止）仍记录番茄数（0.40）",
+                    s2AfterPause.Count == 1 && PomodoroMath.Format(s2AfterPause[0].PomodoroCount) == "0.00"
+                    && s2Recs.Count == 1 && s2Recs[0].EndReason == "stopped"
+                    && PomodoroMath.Format(s2Recs[0].PomodoroCount) == "0.40"
+                    && PomodoroMath.Format(sDb.TaskPomodoroCount("S2")) == "0.40");
+                // S3：未满 25min 直接停止（完成）→ 0.40
+                sc.Start("S3", "严厉三", s0.AddHours(2));
+                sc.Stop(s0.AddHours(2).AddMinutes(10));
+                // S4 被 S5 切换中断（switched <25min → 0），S5 完成 10min → 0.40
+                sc.Start("S4", "严厉四", s0.AddHours(3));
+                sc.Start("S5", "严厉五", s0.AddHours(3).AddMinutes(10));
+                sc.Stop(s0.AddHours(3).AddMinutes(20));
+                var s4Recs = sDb.ReadFocusRecords("S4");
+                var s3Recs = sDb.ReadFocusRecords("S3");
+                var s5Recs = sDb.ReadFocusRecords("S5");
+                check("番茄钟：严厉模式下切换任务中断（未满 25min）记 0，未满 25min 完成任务记 0.40",
+                    s4Recs.Count == 1 && s4Recs[0].EndReason == "switched"
+                    && PomodoroMath.Format(s4Recs[0].PomodoroCount) == "0.00"
+                    && PomodoroMath.Format(sDb.TaskPomodoroCount("S4")) == "0.00"
+                    && s3Recs.Count == 1 && s3Recs[0].EndReason == "stopped"
+                    && PomodoroMath.Format(s3Recs[0].PomodoroCount) == "0.40"
+                    && s5Recs.Count == 1 && PomodoroMath.Format(s5Recs[0].PomodoroCount) == "0.40");
+                // 同行严厉模式关闭：同样的 10min 暂停仍按工时记录 0.40
+                var nc = new FocusController { Db = sDb, ApplyStatus = (id, st) => { }, StrictPomodoro = false };
+                nc.Start("N1", "常规", s0.AddHours(4));
+                nc.Pause(s0.AddHours(4).AddMinutes(10));
+                var n1Recs = sDb.ReadFocusRecords("N1");
+                check("番茄钟：严厉模式关闭时未满 25min 被中断仍按有效工时记录番茄数（0.40）",
+                    n1Recs.Count == 1 && n1Recs[0].EndReason == "paused"
+                    && PomodoroMath.Format(n1Recs[0].PomodoroCount) == "0.40"
+                    && PomodoroMath.Format(sDb.TaskPomodoroCount("N1")) == "0.40");
+
+                // 旧库迁移：focus_sessions 老表缺少 pomodoro_count 列时自动补列并按历史时长回填
+                var migPath = Path.Combine(fDir, "legacy_focus.db");
+                using (var migConn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = migPath, Pooling = false }.ToString()))
+                {
+                    migConn.Open();
+                    using var mc = migConn.CreateCommand();
+                    mc.CommandText = @"CREATE TABLE focus_sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, task_title TEXT NOT NULL DEFAULT '',
+    segment_no INTEGER NOT NULL DEFAULT 1, start_reason TEXT NOT NULL DEFAULT 'start', started_at TEXT NOT NULL,
+    ended_at TEXT, duration_seconds REAL NOT NULL DEFAULT 0, suspend_started_at TEXT, resumed_at TEXT,
+    suspend_seconds REAL NOT NULL DEFAULT 0, end_reason TEXT NOT NULL DEFAULT 'running', day TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')), updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')));
+INSERT INTO focus_sessions(task_id, started_at, ended_at, duration_seconds, end_reason, day)
+VALUES('T7', '2026-03-01 09:00:00', '2026-03-01 09:25:00', 1500, 'stopped', '2026-03-01');";
+                    mc.ExecuteNonQuery();
+                }
+                var legacyDb = new SqliteStore(migPath);
+                var legacyRecs = legacyDb.ReadFocusRecords("T7");
+                check("番茄钟：旧库 focus_sessions 自动迁移补列 pomodoro_count 并按有效时长回填",
+                    legacyRecs.Count == 1
+                    && PomodoroMath.Format(legacyRecs[0].PomodoroCount) == "1.00"
+                    && PomodoroMath.Format(legacyDb.TaskPomodoroCount("T7")) == "1.00");
+
+                // 最后完成任务的斜向红章印：仅该任务卡片显示，文本为两位小数番茄数（高亮态不置灰过头）
+                var stampDone = new TaskItem { Id = "T3", Desc = "红章任务", Status = TaskStatus.Completed, Due = new DateTime(2026, 3, 1, 10, 0, 0) };
+                var stampOther = new TaskItem { Id = "T4", Desc = "较早完成", Status = TaskStatus.Completed, Due = new DateTime(2026, 3, 1, 10, 0, 0) };
+                var stampRunning = new TaskItem { Id = "T3", Desc = "仍在进行", Status = TaskStatus.InProgress, Due = new DateTime(2026, 3, 1, 10, 0, 0) };
+                var stampVm = TaskVm.From(stampDone, true, true, null, 0, false, null, false, "T3", 1.25);
+                var stampVmOther = TaskVm.From(stampOther, true, true, null, 0, false, null, false, "T3", 1.25);
+                var stampVmRunning = TaskVm.From(stampRunning, true, true, null, 0, false, null, false, "T3", 1.25);
+                check("红章印：仅最后完成的任务卡片显示红章并展示两位小数番茄数（0.00 / 2.50 补零）",
+                    stampVm.StampVis == System.Windows.Visibility.Visible && stampVm.StampText == "1.25"
+                    && stampVm.CardOpacity > stampVmOther.CardOpacity
+                    && stampVmOther.StampVis == System.Windows.Visibility.Collapsed && stampVmOther.StampText == ""
+                    && stampVmRunning.StampVis == System.Windows.Visibility.Collapsed
+                    && TaskVm.From(stampDone, true, true, null, 0, false, null, false, "T3", 0).StampText == "0.00"
+                    && TaskVm.From(stampDone, true, true, null, 0, false, null, false, "T3", 2.5).StampText == "2.50"
+                    && TaskVm.From(stampDone, true, true, null, 0, false, null, false, null, 1.25).StampVis == System.Windows.Visibility.Collapsed);
+
+                var stampStatePath = Path.Combine(fDir, "stamp_state.json");
+                var stampStore = new TaskBoard(Path.Combine(Path.GetTempPath(), "no_board.md"), statePath: stampStatePath);
+                stampStore.UpdateState(x =>
+                {
+                    x.LastCompletedTaskId = "T3";
+                    x.LastCompletedPomodoro = 1.25;
+                    x.LastCompletedAt = "2026-03-01 11:00:00";
+                });
+                var stampLoaded = stampStore.LoadState();
+                check("红章印：最后完成任务 ID / 耗费番茄数 / 完成时间随 widget_state.json 持久化",
+                    stampLoaded.LastCompletedTaskId == "T3"
+                    && stampLoaded.LastCompletedPomodoro == 1.25
+                    && stampLoaded.LastCompletedAt == "2026-03-01 11:00:00");
+
+                // 会话状态持久化（widget_state.json → ActiveFocus）与恢复
+                var fStateBoard = new TaskBoard(Path.Combine(Path.GetTempPath(), "no_board.md"),
+                    statePath: Path.Combine(fDir, "focus_state.json"));
+                var snap = new FocusSessionState
+                {
+                    TaskId = "T9", TaskTitle = "持久化", SegmentNo = 2, SegmentId = 5,
+                    AccumulatedSeconds = 120, SegmentStartedAt = new DateTime(2026, 3, 1, 10, 0, 0),
+                    Paused = true, SuspendedAt = new DateTime(2026, 3, 1, 10, 2, 0),
+                };
+                fStateBoard.UpdateState(x => x.ActiveFocus = snap);
+                var loadedFocus = fStateBoard.LoadState().ActiveFocus;
+                var fc2 = new FocusController();
+                fc2.Restore(loadedFocus, new DateTime(2026, 3, 1, 10, 5, 0));
+                check("番茄钟：会话状态随 widget_state.json 持久化并恢复（挂起态计时冻结）",
+                    loadedFocus != null && loadedFocus.TaskId == "T9" && loadedFocus.SegmentNo == 2
+                    && fc2.Phase == FocusPhase.Suspended && (int)fc2.ElapsedSeconds(new DateTime(2026, 3, 1, 10, 5, 0)) == 120);
+
+                // 外部状态修改（右键/左键改状态）同步结束或挂起会话
+                var fc3 = new FocusController { Db = fDb, ApplyStatus = (id, st) => { } };
+                fc3.Start("T4", "外部同步", t0.AddDays(1));
+                fc3.OnStatusChangedExternally("T4", TaskStatus.Completed, t0.AddDays(1).AddSeconds(45));
+                var t4Recs = fDb.ReadFocusRecords("T4");
+                check("番茄钟：外部标记已完成时自动结算并结束会话",
+                    fc3.Phase == FocusPhase.Idle && t4Recs.Count == 1
+                    && t4Recs[0].EndReason == "stopped" && (int)t4Recs[0].DurationSeconds == 45);
+
+                // 最小化悬浮计时图标（任务号 + 计时面板）：文本格式、默认位置、夹取、吸附屏幕边缘、靠边隐藏 / 恢复把手
+                check("番茄钟：悬浮计时图标文本格式为「任务代号 HH:mm:ss」",
+                    FocusDockLayout.ComposeText("T4", FocusController.FormatElapsed(30)) == "T4 00:00:30"
+                    && FocusDockLayout.ComposeText("", "00:00:00") == "T? 00:00:00");
+
+                const int wL = 0, wT = 0, wR = 1920, wB = 1032, iw = 120, ih = 30;
+                FocusDockLayout.DefaultPos(wL, wT, wR, wB, iw, ih, FocusDockLayout.DefaultMargin, out int dx0, out int dy0);
+                check("番茄钟：悬浮图标默认位于工作区右下角（留 16 边距）",
+                    dx0 == wR - iw - 16 && dy0 == wB - ih - 16);
+
+                FocusDockLayout.Clamp(9999, -50, wL, wT, wR, wB, iw, ih, out int c1x, out int c1y);
+                FocusDockLayout.Clamp(-30, 9999, wL, wT, wR, wB, iw, ih, out int c2x, out int c2y);
+                check("番茄钟：悬浮图标拖动不超出工作区（四边夹取）",
+                    c1x == wR - iw && c1y == wT && c2x == wL && c2y == wB - ih);
+
+                FocusDockLayout.Snap(400, 15, iw, ih, wL, wT, wR, wB, 24, out int sTx, out int sTy, out var sTe);
+                FocusDockLayout.Snap(11, 400, iw, ih, wL, wT, wR, wB, 24, out int sLx, out int sLy, out var sLe);
+                FocusDockLayout.Snap(1790, 400, iw, ih, wL, wT, wR, wB, 24, out int sRx, out int sRy, out var sRe);
+                FocusDockLayout.Snap(600, 400, iw, ih, wL, wT, wR, wB, 24, out int sNx, out int sNy, out var sNe);
+                check("番茄钟：拖到屏幕边缘附近自动吸附对应边，远离边缘保持自由位置",
+                    sTe == FocusDockEdge.Top && sTy == wT && sTx == 400
+                    && sLe == FocusDockEdge.Left && sLx == wL && sLy == 400
+                    && sRe == FocusDockEdge.Right && sRx == wR - iw && sRy == 400
+                    && sNe == FocusDockEdge.None && sNx == 600 && sNy == 400);
+
+                FocusDockLayout.HiddenPos(1800, 400, iw, ih, wL, wT, wR, wB, FocusDockEdge.Right, 8, out int hRx, out int hRy);
+                FocusDockLayout.HiddenPos(0, 400, iw, ih, wL, wT, wR, wB, FocusDockEdge.Left, 8, out int hLx, out int hLy);
+                FocusDockLayout.HiddenPos(400, 0, iw, ih, wL, wT, wR, wB, FocusDockEdge.Top, 8, out int hTx, out int hTy);
+                FocusDockLayout.HiddenPos(400, 1002, iw, ih, wL, wT, wR, wB, FocusDockEdge.Bottom, 8, out int hBx, out int hBy);
+                check("番茄钟：靠边隐藏后仅在屏幕内留下 8px 可见把手（四边）",
+                    hRx == wR - 8 && hRy == 400 && hRx + iw > wR
+                    && hLx == -(iw - 8) && hLy == 400 && hLx + iw == 8
+                    && hTx == 400 && hTy == -(ih - 8) && hTy + ih == 8
+                    && hBx == 400 && hBy == wB - 8 && hBy + ih > wB);
+
+                FocusDockLayout.RevealRect(1800, 400, iw, ih, wL, wT, wR, wB, FocusDockEdge.Right, 8,
+                    out int rl, out int rt, out int rr, out int rb);
+                check("番茄钟：靠边隐藏后悬停可见把手热区即可恢复显示（把手外不触发）",
+                    rl == wR - 8 && rt == 400 && rr == wR && rb == 400 + ih
+                    && FocusDockLayout.IsPointIn(1915, 410, rl, rt, rr, rb)
+                    && !FocusDockLayout.IsPointIn(1900, 410, rl, rt, rr, rb)
+                    && !FocusDockLayout.IsPointIn(1921, 410, rl, rt, rr, rb));
+
+                check("番茄钟：悬浮图标拖动 / 单击按 4px 位移阈值区分",
+                    !FocusDockLayout.ExceedsDragThreshold(3, 0)
+                    && FocusDockLayout.ExceedsDragThreshold(4, 0)
+                    && FocusDockLayout.ExceedsDragThreshold(0, -5));
+
+                // 最小化悬浮图标开关：缺省开启；靠边吸附/隐藏跟随主界面「贴边隐藏」配置
+                check("番茄钟：最小化悬浮图标开关缺省开启（仅显式关闭时关闭）",
+                    FocusDockLayout.IsDockEnabled(null) && FocusDockLayout.IsDockEnabled(true)
+                    && !FocusDockLayout.IsDockEnabled(false));
+
+                FocusDockLayout.DropPosition(false, 1700, 15, iw, ih, wL, wT, wR, wB, 24,
+                    out int dOffX, out int dOffY, out var dOffE);
+                FocusDockLayout.DropPosition(false, 9999, -50, iw, ih, wL, wT, wR, wB, 24,
+                    out int dClampX, out int dClampY, out var dClampE);
+                FocusDockLayout.DropPosition(true, 1900, 15, iw, ih, wL, wT, wR, wB, 24,
+                    out int dOnX, out int dOnY, out var dOnE);
+                check("番茄钟：靠边隐藏关闭时悬浮图标释放不吸附（仅夹回工作区），开启时吸附边缘",
+                    dOffE == FocusDockEdge.None && dOffX == 1700 && dOffY == 15
+                    && dClampE == FocusDockEdge.None && dClampX == wR - iw && dClampY == wT
+                    && dOnE != FocusDockEdge.None && (dOnX == wR - iw || dOnY == wT));
+
+
+                try { Directory.Delete(fDir, true); } catch { }
+            }
+
+            // 15) 时间轴分类（任务类 / 备忘类）：注册表、独立表格读写、转表、转换分析、视图颜色、SQLite 双表、可见性、大纲
+            {
+                // 15.1 分类注册表
+                check("分类：注册表含任务/备忘两类，规范化与按小节查找正确、各用独立表",
+                    TaskKind.All.Count == 2
+                    && TaskKind.Normalize("备忘") == TaskKind.Memo && TaskKind.Normalize("memo") == TaskKind.Memo
+                    && TaskKind.Normalize("task") == TaskKind.Task && TaskKind.Normalize("未知") == TaskKind.Task
+                    && TaskKind.Normalize(null) == TaskKind.Task
+                    && TaskKind.FindBySection("即时任务")?.Key == TaskKind.Task
+                    && TaskKind.FindBySection("备忘记录")?.Key == TaskKind.Memo
+                    && TaskKind.FindBySection("其它小节") == null
+                    && TaskKind.TableOf(TaskKind.Task) == "tasks" && TaskKind.TableOf(TaskKind.Memo) == "memos"
+                    && TaskKind.PrefixOf(TaskKind.Task) == "T" && TaskKind.PrefixOf(TaskKind.Memo) == "M"
+                    && TaskKind.IsId("T12") && TaskKind.IsId("M3") && !TaskKind.IsId("T") && !TaskKind.IsId("12")
+                    && TaskKind.IdNumber("M12") == 12 && TaskKind.IdNumber("T7") == 7
+                    && TaskKind.IsTask(TaskKind.Task) && !TaskKind.IsTask(TaskKind.Memo)
+                    && TaskKind.Get(TaskKind.Memo).Columns.Contains("截止")
+                    && !TaskKind.Get(TaskKind.Memo).Columns.Contains("状态")
+                    && !TaskKind.Get(TaskKind.Memo).Columns.Contains("责任人"));
+
+                var kDir = Path.Combine(Path.GetTempPath(), "deskmemo_kind_selftest_" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(kDir);
+                var kBoard = Path.Combine(kDir, "任务看板.md");
+                string due1 = DateTime.Now.AddHours(2).ToString("yyyy-MM-dd HH:mm");
+                string due2 = DateTime.Now.AddHours(3).ToString("yyyy-MM-dd HH:mm");
+                File.WriteAllText(kBoard,
+                    "# 任务看板\n\n## 即时任务\n\n" +
+                    "| ID | 事项 | 时间 | 地点 | 人物 | 任务 | 注意 | 其他 | 责任人 | 截止 | 提出日期 | 状态 |\n" +
+                    "|----|------|------|------|------|------|------|------|--------|------|---------|------|\n" +
+                    $"| T1 | 任务一 | | | | | | | 测试员 | {due1} | 12-30 | `进行中` |\n\n" +
+                    "## 备忘记录\n\n" +
+                    "| ID | 事项 | 时间 | 地点 | 人物 | 任务 | 注意 | 其他 | 截止 | 提出日期 |\n" +
+                    "|----|------|------|------|------|------|------|------|------|---------|\n" +
+                    $"| T2 | 备忘一 | | | | 记录内容 | | | {due2} | 12-30 |\n",
+                    new UTF8Encoding(false));
+                var ktb = new TaskBoard(kBoard, Path.Combine(kDir, "widget_state.json"));
+
+                var kAll = ktb.ReadBoardTasks();
+                var kt1 = kAll.Find(t => t.Id == "T1");
+                var kt2 = kAll.Find(t => t.Id == "T2");
+                check("分类：看板按小节识别类型并分别解析各自表格（任务 12 列 / 备忘 10 列）",
+                    kAll.Count == 2
+                    && kt1 != null && kt1.Kind == TaskKind.Task && kt1.Status == "进行中" && kt1.Owner == "测试员"
+                    && kt2 != null && kt2.Kind == TaskKind.Memo && kt2.Status == "" && kt2.Owner == "" && kt2.Task == "记录内容");
+
+                // 15.2 新增备忘：写入「备忘记录」独立表，ID 跨全部表取最大 + 1（T3）
+                var mId = ktb.AddTask("新备忘事项", "周五", "家里", "家人", "记一下", "备注", "其他", "不应写入的责任人", due2, TaskKind.Memo);
+                var mAdded = ktb.ReadBoardTasks().Find(t => t.Id == mId);
+                string kText = File.ReadAllText(kBoard, Encoding.UTF8);
+                int iTaskSec = kText.IndexOf("## 即时任务", StringComparison.Ordinal);
+                int iMemoSec = kText.IndexOf("## 备忘记录", StringComparison.Ordinal);
+                bool mInMemoOnly = mId != null && iTaskSec >= 0 && iMemoSec > iTaskSec
+                    && kText.IndexOf("| " + mId + " |", StringComparison.Ordinal) > iMemoSec
+                    && kText.Substring(iTaskSec, iMemoSec - iTaskSec).IndexOf(mId, StringComparison.Ordinal) < 0;
+                check("分类：新增备忘写入「备忘记录」独立表并使用 M 编码（M1，不写责任人/状态）",
+                    mId == "M1" && mAdded != null && mAdded.Kind == TaskKind.Memo
+                    && mAdded.Desc == "新备忘事项" && mAdded.Owner == "" && mAdded.Status == "" && mInMemoOnly);
+
+                // 15.2.1 看板缺少「## 备忘记录」小节时新增备忘自动补建独立表格
+                var eBoard = Path.Combine(kDir, "只有任务表.md");
+                File.WriteAllText(eBoard,
+                    "# 任务看板\n\n## 即时任务\n\n" +
+                    "| ID | 事项 | 时间 | 地点 | 人物 | 任务 | 注意 | 其他 | 责任人 | 截止 | 提出日期 | 状态 |\n" +
+                    "|----|------|------|------|------|------|------|------|--------|------|---------|------|\n" +
+                    $"| T1 | 原有任务 | | | | | | | 测试员 | {due1} | 12-30 | `未开始` |\n",
+                    new UTF8Encoding(false));
+                var etb = new TaskBoard(eBoard, Path.Combine(kDir, "estate.json"));
+                var eId = etb.AddTask("自动补建", "", "", "", "", "", "", "测试员", due2, TaskKind.Memo);
+                string eText = File.ReadAllText(eBoard, Encoding.UTF8);
+                var eAdded = etb.ReadBoardTasks().Find(t => t.Id == eId);
+                check("分类：看板缺「## 备忘记录」小节时新增备忘自动补建独立表格（M1）",
+                    eId == "M1" && eText.Contains("## 备忘记录") && eText.Contains("| M1 |")
+                    && eAdded != null && eAdded.Kind == TaskKind.Memo && eAdded.Desc == "自动补建");
+
+                // 15.3 同类编辑备忘：只改备忘表，不产生状态/责任人
+                string memoSame = ktb.UpdateTask("T2", "备忘一改", "", "", "", "改后记录", "", "", due2, TaskKind.Memo);
+                var kt2b = ktb.ReadBoardTasks().Find(t => t.Id == "T2");
+                check("分类：备忘同类编辑只改原备忘表行（无状态/责任人，条目数不变）",
+                    memoSame == "T2" && kt2b != null && kt2b.Kind == TaskKind.Memo && kt2b.Desc == "备忘一改" && kt2b.Task == "改后记录"
+                    && kt2b.Status == "" && kt2b.Owner == "" && ktb.ReadBoardTasks().Count == 3);
+
+                // 15.4 任务 → 备忘：触发转表（原任务表删除行，写入备忘表，编码改用 M 前缀；M1 已占用 → M2）
+                string toMemo = ktb.UpdateTask("T1", "转成备忘", "", "", "", "", "", "", due1, TaskKind.Memo);
+                var kt1b = ktb.ReadBoardTasks().Find(t => t.Id == "M2");
+                string kText2 = File.ReadAllText(kBoard, Encoding.UTF8);
+                int iTaskSec2 = kText2.IndexOf("## 即时任务", StringComparison.Ordinal);
+                int iMemoSec2 = kText2.IndexOf("## 备忘记录", StringComparison.Ordinal);
+                bool t1Moved = iMemoSec2 > iTaskSec2 && iTaskSec2 >= 0
+                    && kText2.IndexOf("| M2 |", StringComparison.Ordinal) > iMemoSec2
+                    && kText2.Substring(iTaskSec2, iMemoSec2 - iTaskSec2).IndexOf("T1", StringComparison.Ordinal) < 0;
+                check("分类：任务改类型为备忘触发转表（原任务表删除、写入备忘表并改用 M 编码 M2，丢弃状态/责任人，保留提出日期）",
+                    toMemo == "M2" && kt1b != null && kt1b.Kind == TaskKind.Memo && kt1b.Desc == "转成备忘"
+                    && kt1b.Status == "" && kt1b.Owner == "" && kt1b.Proposed == "12-30" && t1Moved
+                    && ktb.ReadBoardTasks().Count == 3);
+
+                // 15.5 备忘 → 任务：触发转表（写入任务表，改用 T 前缀；旧备忘行仍占 T2 → T3；补「未开始」状态与责任人）
+                string toTask = ktb.UpdateTask("M2", "转成任务", "", "", "", "", "", "", due2, TaskKind.Task, "默认责任人");
+                var kt3b = ktb.ReadBoardTasks().Find(t => t.Id == "T3");
+                check("分类：备忘改类型为任务触发转表（改用 T 编码 T3，写入任务表，补「未开始」状态与责任人）",
+                    toTask == "T3" && kt3b != null && kt3b.Kind == TaskKind.Task && kt3b.Status == "未开始"
+                    && kt3b.Owner == "默认责任人" && kt3b.Desc == "转成任务"
+                    && ktb.ReadBoardTasks().Count == 3);
+
+                // 15.5.1 编码前缀独立计数：同看板里任务表与备忘表各自取自己前缀的最大编号 + 1
+                string tNext = ktb.AddTask("再来任务", "", "", "", "", "", "", "测试员", due1, TaskKind.Task);
+                string mNext = ktb.AddTask("再来备忘", "", "", "", "", "", "", "", due1, TaskKind.Memo);
+                check("分类：编码按类型前缀独立递增（任务 T4、备忘 M2），互不干扰",
+                    tNext == "T4" && mNext == "M2" && ktb.ReadBoardTasks().Count == 5);
+
+                // 15.5.2 旧数据编码迁移：备忘表里遗留的 T 编码改为 M 编码（优先沿用原数字，冲突取下一个可用编号），任务表不动
+                var lBoard = Path.Combine(kDir, "旧编码.md");
+                File.WriteAllText(lBoard,
+                    "# 任务看板\n\n## 即时任务\n\n" +
+                    "| ID | 事项 | 时间 | 地点 | 人物 | 任务 | 注意 | 其他 | 责任人 | 截止 | 提出日期 | 状态 |\n" +
+                    "|----|------|------|------|------|------|------|------|--------|------|---------|------|\n" +
+                    $"| T1 | 旧任务 | | | | | | | 测试员 | {due1} | 12-30 | `未开始` |\n\n" +
+                    "## 备忘记录\n\n" +
+                    "| ID | 事项 | 时间 | 地点 | 人物 | 任务 | 注意 | 其他 | 截止 | 提出日期 |\n" +
+                    "|----|------|------|------|------|------|------|------|------|---------|\n" +
+                    $"| M1 | 已有备忘 | | | | | | | {due1} | 12-30 |\n" +
+                    $"| T6 | 遗留备忘 | | | | | | | {due1} | 12-30 |\n" +
+                    $"| T1 | 冲突备忘 | | | | | | | {due1} | 12-30 |\n",
+                    new UTF8Encoding(false));
+                var ltb = new TaskBoard(lBoard, Path.Combine(kDir, "lstate.json"));
+                int lMoved = ltb.NormalizeLegacyIds();
+                var lRows = ltb.ReadBoardTasks();
+                check("分类：旧数据编码迁移（备忘表 T6→M6、冲突 T1→M7，任务 T1 不变，二次调用不再改写）",
+                    lMoved == 2 && lRows.Exists(t => t.Id == "T1" && t.Kind == TaskKind.Task)
+                    && lRows.Exists(t => t.Id == "M1" && t.Kind == TaskKind.Memo && t.Desc == "已有备忘")
+                    && lRows.Exists(t => t.Id == "M6" && t.Kind == TaskKind.Memo && t.Desc == "遗留备忘")
+                    && lRows.Exists(t => t.Id == "M7" && t.Kind == TaskKind.Memo && t.Desc == "冲突备忘")
+                    && ltb.NormalizeLegacyIds() == 0);
+
+                // 15.6 类型转换兼容性分析
+                var aTask = new TaskItem { Id = "T1", Kind = TaskKind.Task, Status = "进行中", Owner = "测试员", Due = DateTime.Now.AddHours(1), DueText = due1 };
+                var aItems = TaskKindConversion.Analyze(aTask, TaskKind.Memo, true);
+                string aText = TaskKindConversion.Describe(aItems);
+                check("转换分析：任务→备忘列出状态/责任人/番茄计时三项不兼容，无需补填",
+                    aItems.Count == 3 && !TaskKindConversion.NeedsEdit(aItems)
+                    && aItems.Exists(x => x.Field == "状态") && aItems.Exists(x => x.Field == "责任人") && aItems.Exists(x => x.Field == "番茄计时")
+                    && aText.Contains("任务状态") && aText.Contains("测试员") && aText.Contains("番茄计时"));
+
+                var aPlain = new TaskItem { Id = "T5", Kind = TaskKind.Task, Status = "未开始", Owner = "", Due = DateTime.Now.AddHours(1), DueText = due1 };
+                check("转换分析：任务→备忘无状态/责任人/计时时不兼容项为空",
+                    TaskKindConversion.Analyze(aPlain, TaskKind.Memo, false).Count == 0);
+
+                var aMemoNoDue = new TaskItem { Id = "T6", Kind = TaskKind.Memo, DueText = "" };
+                var aMemoItems = TaskKindConversion.Analyze(aMemoNoDue, TaskKind.Task, false);
+                check("转换分析：备忘→任务缺少有效截止时间时要求弹出编辑框补填（NeedsEdit）",
+                    aMemoItems.Count == 1 && aMemoItems[0].Field == "截止" && aMemoItems[0].NeedsEdit
+                    && TaskKindConversion.NeedsEdit(aMemoItems));
+
+                var aMemoOk = new TaskItem { Id = "T7", Kind = TaskKind.Memo, Due = DateTime.Now.AddHours(1), DueText = due2 };
+                check("转换分析：备忘→任务有有效截止时间时无需修改",
+                    TaskKindConversion.Analyze(aMemoOk, TaskKind.Task, false).Count == 0);
+
+                check("编辑/转换：截止文本带后缀（如「2026-12-31 22:00 前」）也能解析，保存时归一为 yyyy-MM-dd HH:mm",
+                    TaskBoard.ParseDeadline("2026-12-31 22:00 前") == new DateTime(2026, 12, 31, 22, 0, 0)
+                    && TaskBoard.ParseDeadline("2026-12-31") == new DateTime(2026, 12, 31, 23, 59, 0)
+                    && TaskBoard.ParseDeadline("尽快") == null);
+
+                // 15.7 卡片视图：备忘卡片不是任务，圆圈点按分类着色（融合查看）
+                var memoColor = TaskStylePalette.ParseColor(TaskKind.MemoDef.DotColor).Value;
+                var taskKindColor = TaskStylePalette.ParseColor(TaskKind.TaskDef.DotColor).Value;
+                var memoItem = new TaskItem { Id = "T2", Kind = TaskKind.Memo, Desc = "备忘卡片", Due = DateTime.Now.AddHours(2), DueText = due2, Status = "" };
+                var memoVm = TaskVm.From(memoItem, true, true, null, 0, false, null, false, "T2", 2.0);
+                check("视图：备忘卡片非任务（无番茄/无红章/无状态提示，标题不划线）且使用备忘类型色",
+                    !memoVm.IsTask && memoVm.Meta == "备忘" && memoVm.StatusHint == "" && memoVm.Status == ""
+                    && memoVm.TomatoVis == System.Windows.Visibility.Collapsed
+                    && memoVm.StampVis == System.Windows.Visibility.Collapsed
+                    && memoVm.TitleDecorations == null
+                    && ((System.Windows.Media.SolidColorBrush)memoVm.DotFill).Color == memoColor
+                    && ((System.Windows.Media.SolidColorBrush)memoVm.DotStroke).Color == memoColor
+                    && ((System.Windows.Media.SolidColorBrush)memoVm.Accent).Color == memoColor);
+
+                var fusionTask = new TaskItem { Id = "T1", Kind = TaskKind.Task, Desc = "融合任务", Due = DateTime.Now.AddHours(5), DueText = due1, Status = "未开始" };
+                var singleVm = TaskVm.From(fusionTask, true, true);
+                var fusionVm = TaskVm.From(fusionTask, true, true, null, 0, false, null, false, null, 0, false, true);
+                check("视图：融合查看时任务圆圈点用任务类型色，单轴视图任务圆圈点沿用强调色",
+                    ((System.Windows.Media.SolidColorBrush)fusionVm.DotFill).Color == taskKindColor
+                    && ((System.Windows.Media.SolidColorBrush)fusionVm.DotStroke).Color == taskKindColor
+                    && ((System.Windows.Media.SolidColorBrush)singleVm.DotFill).Color == ((System.Windows.Media.SolidColorBrush)singleVm.Accent).Color
+                    && ((System.Windows.Media.SolidColorBrush)singleVm.DotStroke).Color == ((System.Windows.Media.SolidColorBrush)singleVm.Accent).Color);
+
+                // 15.8 当前标签页 / 融合查看状态持久化
+                var kStateBoard = new TaskBoard(Path.Combine(kDir, "no_board.md"), Path.Combine(kDir, "kstate.json"));
+                kStateBoard.UpdateState(s => { s.TimelineKind = TaskKind.Memo; s.FusionView = true; });
+                var kSt = kStateBoard.LoadState();
+                check("分类：当前标签页 / 融合查看随 widget_state.json 持久化（缺省融合查看关闭）",
+                    new WidgetState().FusionView == null && new WidgetState().TimelineKind == null
+                    && kSt.TimelineKind == TaskKind.Memo && kSt.FusionView == true);
+
+                // 15.9 可见性：任务类取消不展示，备忘类始终展示
+                var vBoard = Path.Combine(kDir, "可见性.md");
+                File.WriteAllText(vBoard,
+                    "# 任务看板\n\n## 即时任务\n\n" +
+                    "| ID | 事项 | 时间 | 地点 | 人物 | 任务 | 注意 | 其他 | 责任人 | 截止 | 提出日期 | 状态 |\n" +
+                    "|----|------|------|------|------|------|------|------|--------|------|---------|------|\n" +
+                    $"| T1 | 取消的任务 | | | | | | | 测试员 | {due1} | 12-30 | `取消` |\n" +
+                    $"| T2 | 正常任务 | | | | | | | 测试员 | {due1} | 12-30 | `未开始` |\n\n" +
+                    "## 备忘记录\n\n" +
+                    "| ID | 事项 | 时间 | 地点 | 人物 | 任务 | 注意 | 其他 | 截止 | 提出日期 |\n" +
+                    "|----|------|------|------|------|------|------|------|------|---------|\n" +
+                    $"| T3 | 备忘始终可见 | | | | | | | {due1} | 12-30 |\n",
+                    new UTF8Encoding(false));
+                var vtb = new TaskBoard(vBoard, Path.Combine(kDir, "vstate.json"));
+                var vNow = DateTime.Now;
+                var vList = vtb.VisibleTasks(vNow, 3);
+                check("分类：可见性筛选（任务类「取消」不展示，备忘类始终展示）",
+                    vList.Count == 2 && vList.Exists(t => t.Id == "T2" && t.Kind == TaskKind.Task)
+                    && vList.Exists(t => t.Id == "T3" && t.Kind == TaskKind.Memo) && !vList.Exists(t => t.Id == "T1"));
+
+                // 15.10 SQLite 每类独立表（tasks / memos）：同步、转表后跨表迁移、导出保留双表
+                var kDb = new SqliteStore(Path.Combine(kDir, "k.db"));
+                long KCount(string table)
+                {
+                    using var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Path.Combine(kDir, "k.db"), Pooling = false }.ToString());
+                    conn.Open();
+                    using var cmd = conn.CreateCommand();
+                    cmd.CommandText = "SELECT COUNT(*) FROM " + table;
+                    return Convert.ToInt64(cmd.ExecuteScalar());
+                }
+                bool kSynced = kDb.SyncFromMarkdown(kBoard, "任务看板.md", out var kMerged, out var kNeedsExport);
+                var kDbRows = kDb.ReadBoardTasks(DateTime.Now);
+                var kDbT3 = kDbRows.Find(t => t.Id == "T3");
+                var kDbM2 = kDbRows.Find(t => t.Id == "M2");
+                check("SQLite：按分类独立入表（tasks=2 条任务 T3/T4、memos=3 条备忘 T2/M1/M2），Kind 与字段正确",
+                    kSynced && KCount("tasks") == 2 && KCount("memos") == 3
+                    && kDbRows.Count == 5
+                    && kDbT3 != null && kDbT3.Kind == TaskKind.Task && kDbT3.Status == "未开始" && kDbT3.Owner == "默认责任人"
+                    && kDbM2 != null && kDbM2.Kind == TaskKind.Memo && kDbM2.Status == "" && kDbM2.Owner == ""
+                    && kDb.HasTask("M2") && kDb.HasTask("T3") && !kDb.HasTask("T99999"));
+
+                var kDbVisible = kDb.VisibleTasks(DateTime.Now, 3);
+                check("SQLite：可见任务含任务与备忘两类（5 条）",
+                    kDbVisible.Count == 5 && kDbVisible.Exists(t => t.Id == "M2" && t.Kind == TaskKind.Memo)
+                    && kDbVisible.Exists(t => t.Id == "T3" && t.Kind == TaskKind.Task));
+
+                // 把 T3（任务）改类型为备忘 → 再同步：原 tasks 表删除、memos 表插入（跨表迁移，编码改为 M3）
+                string conv3 = ktb.UpdateTask("T3", "转回备忘", "", "", "", "", "", "", due2, TaskKind.Memo);
+                bool kSynced2 = kDb.SyncFromMarkdown(kBoard, "任务看板.md", out var kMerged2, out var kNeedsExport2);
+                var kDbM3 = kDb.ReadBoardTasks(DateTime.Now).Find(t => t.Id == "M3");
+                check("SQLite：看板中转表后再同步，原表删除 + 目标表插入（tasks=1、memos=4，T3 → M3）",
+                    conv3 == "M3" && kSynced2 && KCount("tasks") == 1 && KCount("memos") == 4
+                    && kDbM3 != null && kDbM3.Kind == TaskKind.Memo && kDbM3.Desc == "转回备忘" && kDbM3.Status == ""
+                    && !kDb.HasTask("T3"));
+
+                bool exported = kDb.ExportToBoard(kBoard);
+                var kAfterExport = new TaskBoard(kBoard).ReadBoardTasks();
+                check("SQLite：导出回看板保留双表（任务表 T4 与备忘记录 4 条均不丢失）",
+                    exported && kAfterExport.Count == 5
+                    && kAfterExport.Find(t => t.Id == "T4")?.Kind == TaskKind.Task
+                    && kAfterExport.Find(t => t.Id == "M3")?.Kind == TaskKind.Memo
+                    && File.ReadAllText(kBoard, Encoding.UTF8).Contains("## 备忘记录"));
+
+                // 15.11 大纲：备忘类单独归入「备忘」分组，详情注明仅记录
+                var oNow = DateTime.Now;
+                var oTasks = new List<TaskItem>
+                {
+                    new TaskItem { Id = "T1", Kind = TaskKind.Task, Desc = "大纲任务", Status = "未开始", Due = oNow.AddHours(2), DueText = due1 },
+                    new TaskItem { Id = "T2", Kind = TaskKind.Memo, Desc = "大纲备忘", Status = "", Due = oNow.AddHours(2), DueText = due1 },
+                };
+                var oCollapsed = new HashSet<string>();
+                var oList = OutlineBuilder.Build(oTasks, "", oCollapsed, oNow);
+                var oMemoGroup = oList.Find(x => x.IsGroup && x.GroupKey == OutlineBuilder.MemoGroupKey);
+                var oMemoItem = oList.Find(x => !x.IsGroup && x.Id == "T2");
+                var oTaskItem = oList.Find(x => !x.IsGroup && x.Id == "T1");
+                check("大纲：备忘类单独归入「备忘」分组（不按任务状态分组），详情注明仅记录",
+                    oMemoGroup != null && oMemoGroup.GroupName == "备忘" && oMemoGroup.GroupCount == "1"
+                    && oMemoItem != null && oMemoItem.Kind == TaskKind.Memo && oMemoItem.Status == ""
+                    && oMemoItem.Meta.EndsWith("· 备忘") && oMemoItem.TitleDecorations == null
+                    && oMemoItem.Detail.Contains("备忘（仅记录，非任务）")
+                    && oTaskItem != null && oTaskItem.Kind == TaskKind.Task
+                    && oList.Find(x => x.IsGroup && x.GroupKey == "未开始") != null
+                    && OutlineBuilder.Matches(oTasks[1], "备忘") && !OutlineBuilder.Matches(oTasks[1], "未开始"));
+
+                try { Directory.Delete(kDir, true); } catch { }
             }
 
             say(fail == 0 ? "ALL PASS" : $"{fail} FAILED");

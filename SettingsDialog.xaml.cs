@@ -35,6 +35,7 @@ namespace DesktopMemo
         public bool TitleBoldValue { get; private set; }
         public string TimelineRangeValue { get; private set; }
         public int TimelineCustomDaysValue { get; private set; }
+        public bool StrictPomodoroValue { get; private set; }
 
         private bool _ready;
         private List<FontOption> _fontOptions;
@@ -55,6 +56,7 @@ namespace DesktopMemo
             TitleBoldValue = AppSettings.CurrentTitleBold;
             TimelineRangeValue = AppSettings.CurrentTimelineRange;
             TimelineCustomDaysValue = AppSettings.CurrentTimelineCustomDays;
+            StrictPomodoroValue = AppSettings.CurrentStrictPomodoro;
             TbRangeDays.Text = TimelineCustomDaysValue.ToString();
 
             TbDbDir.Text = DbDirValue;
@@ -99,6 +101,7 @@ namespace DesktopMemo
             SldTitleSize.Value = ClampSize(SldTitleSize, TitleFontSizeValue);
             ChkTitleBold.IsChecked = TitleBoldValue;
             ChkSplitTypography.IsChecked = SplitTypographyValue;
+            ChkStrictPomodoro.IsChecked = StrictPomodoroValue;
             UpdateTypographyPanels();
             _ready = true;
         }
@@ -324,6 +327,7 @@ namespace DesktopMemo
             SldContentSize.Value = ClampSize(SldContentSize, AppSettings.DefaultContentFontSize);
             SldTitleSize.Value = ClampSize(SldTitleSize, AppSettings.DefaultContentFontSize + AppSettings.TitleSizeOffset);
             ChkTitleBold.IsChecked = true;
+            ChkStrictPomodoro.IsChecked = false;
             UpdateTypographyPanels();
 
             ErrText.Visibility = Visibility.Collapsed;
@@ -360,6 +364,7 @@ namespace DesktopMemo
             SplitTypographyValue = ChkSplitTypography.IsChecked == true;
             FontFamilyValue = SelectedFont(CbFontFamily);
             TitleBoldValue = ChkTitleBold.IsChecked == true;
+            StrictPomodoroValue = ChkStrictPomodoro.IsChecked == true;
             if (SplitTypographyValue)
             {
                 TitleFontFamilyValue = SelectedFont(CbTitleFont);

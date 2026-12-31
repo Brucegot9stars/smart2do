@@ -48,6 +48,114 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="SoftCheckBox" TargetType="{x:Type CheckBox}">
+            <Setter Property="Foreground" Value="{DynamicResource DialogButtonForegroundBrush}"/>
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type CheckBox}">
+                        <StackPanel Orientation="Horizontal" Background="Transparent">
+                            <Border x:Name="Box" Width="15" Height="15" CornerRadius="3" VerticalAlignment="Center"
+                                    Background="{DynamicResource DialogFieldBackgroundBrush}"
+                                    BorderBrush="{DynamicResource DialogFieldBorderBrush}" BorderThickness="1">
+                                <TextBlock x:Name="Tick" Text="&#xE73E;" FontFamily="Segoe MDL2 Assets" FontSize="9"
+                                           Foreground="{DynamicResource CardDotFillBrush}" HorizontalAlignment="Center"
+                                           VerticalAlignment="Center" Visibility="Collapsed"/>
+                            </Border>
+                            <ContentPresenter Margin="6,0,0,0" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource TextDimBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Box" Property="Background" Value="{DynamicResource AccentBrush}"/>
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                                <Setter TargetName="Tick" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- 类型下拉框项 / 下拉框（深色主题化） -->
+        <Style x:Key="KindComboItem" TargetType="{x:Type ComboBoxItem}">
+            <Setter Property="Foreground" Value="{DynamicResource DialogButtonForegroundBrush}"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Padding" Value="8,5"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type ComboBoxItem}">
+                        <Border x:Name="Bd" Background="Transparent" CornerRadius="4" Padding="{TemplateBinding Padding}" Margin="2,1">
+                            <ContentPresenter VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource MenuItemHoverBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource DialogButtonHoverBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="KindCombo" TargetType="{x:Type ComboBox}">
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Height" Value="28"/>
+            <Setter Property="Margin" Value="0,3"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="ItemContainerStyle" Value="{StaticResource KindComboItem}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type ComboBox}">
+                        <Grid>
+                            <ToggleButton Focusable="False" ClickMode="Press"
+                                          IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="{x:Type ToggleButton}">
+                                        <Border x:Name="Bd" Background="{DynamicResource DialogFieldBackgroundBrush}"
+                                                BorderBrush="{DynamicResource DialogFieldBorderBrush}" BorderThickness="1" CornerRadius="6">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="26"/>
+                                                </Grid.ColumnDefinitions>
+                                                <ContentPresenter Grid.Column="0" Margin="8,0,4,0" VerticalAlignment="Center"
+                                                                  Content="{Binding SelectionBoxItem, RelativeSource={RelativeSource AncestorType=ComboBox}}"
+                                                                  ContentTemplate="{Binding SelectionBoxItemTemplate, RelativeSource={RelativeSource AncestorType=ComboBox}}"/>
+                                                <TextBlock Grid.Column="1" Text="&#xE70D;" FontFamily="Segoe MDL2 Assets" FontSize="8"
+                                                           Foreground="{DynamicResource TextDimBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Grid>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource TextDimBrush}"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+                            <Popup x:Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom"
+                                   AllowsTransparency="True" Focusable="False" PopupAnimation="None">
+                                <Border Background="{DynamicResource MenuBackgroundBrush}" BorderBrush="{DynamicResource MenuBorderBrush}"
+                                        BorderThickness="1" CornerRadius="6" Margin="0,2,0,0"
+                                        MinWidth="{TemplateBinding ActualWidth}" MaxHeight="180">
+                                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                        <ItemsPresenter/>
+                                    </ScrollViewer>
+                                </Border>
+                            </Popup>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="PrimaryButton" TargetType="{x:Type Button}" BasedOn="{StaticResource DialogButton}">
             <Setter Property="Background" Value="{DynamicResource DialogPrimaryBrush}"/>
             <Setter Property="Foreground" Value="#FFFFFF"/>
@@ -70,7 +178,27 @@
     </Window.Resources>
 
     <StackPanel Margin="18,14,18,14">
-        <TextBlock Text="添加任务" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,10"/>
+        <TextBlock x:Name="DlgTitle" Text="添加任务" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,10"/>
+
+        <!-- 类型转换提示：列出不兼容条目（仅转表弹出编辑框时显示） -->
+        <Border x:Name="NoticeBox" Visibility="Collapsed" Margin="0,0,0,10" Padding="9,7,9,7" CornerRadius="6"
+                Background="#26E6A23C" BorderBrush="#E6A23C" BorderThickness="1">
+            <StackPanel>
+                <TextBlock Text="以下条目不兼容，请修改后确认转换：" Foreground="{DynamicResource TextBrush}"
+                           FontSize="11" FontWeight="SemiBold" Margin="0,0,0,3"/>
+                <TextBlock x:Name="NoticeText" Foreground="{DynamicResource TextBrush}" FontSize="10.5" TextWrapping="Wrap"/>
+            </StackPanel>
+        </Border>
+
+        <!-- 类型下拉列表：任务类 / 备忘类（后续新增类型会自动出现在下拉里） -->
+        <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="38"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+            <TextBlock Text="类型" Style="{StaticResource FieldLabel}"/>
+            <ComboBox x:Name="CbKind" Grid.Column="1" Style="{StaticResource KindCombo}"
+                      DisplayMemberPath="Label" SelectedValuePath="Key" SelectionChanged="CbKind_SelectionChanged"/>
+        </Grid>
+        <TextBlock x:Name="KindHint" Foreground="{DynamicResource TextFaintBrush}" FontSize="10.5" TextWrapping="Wrap"
+                   Margin="0,0,0,5"/>
 
         <Grid Margin="0,0,0,2">
             <Grid.ColumnDefinitions><ColumnDefinition Width="38"/><ColumnDefinition Width="*"/><ColumnDefinition Width="38"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -111,12 +239,20 @@
             <TextBox x:Name="TbOther" Grid.Column="1" Style="{StaticResource FieldBox}"/>
         </Grid>
 
-        <TextBlock Text="拆不出的项可留空（便签显示为 —）；事项为必填。" Foreground="{DynamicResource TextFaintBrush}" FontSize="10.5" Margin="0,6,0,0"/>
+        <TextBlock x:Name="FieldHint" Text="拆不出的项可留空（便签显示为 —）；事项为必填。勾选左下角「空项不展示」后，时间轴卡片上不展示空项。" Foreground="{DynamicResource TextFaintBrush}" FontSize="10.5" TextWrapping="Wrap" Margin="0,6,0,0"/>
         <TextBlock x:Name="ErrText" Foreground="{DynamicResource ErrorBrush}" FontSize="11" Margin="0,4,0,0" Visibility="Collapsed"/>
 
-        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
-            <Button Content="取消" Style="{StaticResource DialogButton}" Click="BtnCancel_Click" Margin="0,0,8,0"/>
-            <Button Content="添加" Style="{StaticResource PrimaryButton}" Click="BtnOk_Click"/>
-        </StackPanel>
+        <Grid Margin="0,12,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <CheckBox x:Name="ChkHideEmpty" Grid.Column="0" Content="空项不展示"
+                      Style="{StaticResource SoftCheckBox}" VerticalAlignment="Center"
+                      ToolTip="勾选后，时间轴卡片上不展示内容为空的项；默认不勾选（空项在卡片上显示为 —）。在编辑页面保存后生效。"/>
+            <Button Grid.Column="1" Content="取消" Style="{StaticResource DialogButton}" Click="BtnCancel_Click" Margin="0,0,8,0"/>
+            <Button x:Name="BtnOk" Grid.Column="2" Content="添加" Style="{StaticResource PrimaryButton}" Click="BtnOk_Click"/>
+        </Grid>
     </StackPanel>
 </Window>

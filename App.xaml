@@ -79,7 +79,7 @@
 
         <!-- 高亮时点亮的节点外环 / 核心 / 标题 / 时间文字 -->
         <Style x:Key="CardDotOuterStyle" TargetType="{x:Type Ellipse}">
-            <Setter Property="Stroke" Value="{Binding Accent}"/>
+            <Setter Property="Stroke" Value="{Binding DotStroke}"/>
             <Setter Property="StrokeThickness" Value="2"/>
             <Setter Property="Fill" Value="{DynamicResource CardDotFillBrush}"/>
             <Style.Triggers>
@@ -89,7 +89,7 @@
             </Style.Triggers>
         </Style>
         <Style x:Key="CardDotInnerStyle" TargetType="{x:Type Ellipse}">
-            <Setter Property="Fill" Value="{Binding Accent}"/>
+            <Setter Property="Fill" Value="{Binding DotFill}"/>
             <Style.Triggers>
                 <DataTrigger Binding="{Binding IsHighlighted}" Value="True">
                     <Setter Property="Fill" Value="{Binding HighlightBorder}"/>
@@ -277,6 +277,36 @@
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Opacity" Value="0.4"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 时间轴卡片旁的番茄小图标按钮（Start With Tomato） -->
+        <Style x:Key="TomatoButton" TargetType="{x:Type Button}">
+            <Setter Property="Width" Value="18"/>
+            <Setter Property="Height" Value="18"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="ToolTipService.InitialShowDelay" Value="350"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type Button}">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="9">
+                            <Grid Width="12" Height="12" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <Ellipse Width="11" Height="10" Fill="#E5533D" VerticalAlignment="Bottom" Margin="0,0,0,0.5"/>
+                                <Ellipse Width="4" Height="3" Fill="#4EA85E" VerticalAlignment="Top" HorizontalAlignment="Center"/>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource IconHoverBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource IconPressedBrush}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
