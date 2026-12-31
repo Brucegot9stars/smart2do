@@ -1,0 +1,71 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "7.0.x"
+
+      - name: Resolve version from tag
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $version = $tag.TrimStart('v')
+          if ($version -notmatch '^\d+\.\d+\.\d+([-.+][0-9A-Za-z.-]+)?$') {
+            throw "Invalid tag '$tag': expected vMAJOR.MINOR.PATCH"
+          }
+          "TAG=$tag" >> $env:GITHUB_ENV
+          "VERSION=$version" >> $env:GITHUB_ENV
+          Write-Host "Building Smart2To $version ($tag)"
+
+      - name: Publish
+        shell: pwsh
+        run: |
+          dotnet publish DesktopMemo.csproj -c Release -r win-x64 --self-contained false `
+            -p:PublishSingleFile=true -p:DebugType=none -p:DebugSymbols=false `
+            -p:Version=$env:VERSION -o publish
+          if (-not (Test-Path "publish/DeskMemoWidget.exe")) { throw "publish output missing DeskMemoWidget.exe" }
+          if (-not (Test-Path "publish/e_sqlite3.dll")) { throw "publish output missing e_sqlite3.dll" }
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $name = "Smart2To-$env:VERSION-win-x64"
+          $stage = "stage/$name"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "publish/DeskMemoWidget.exe" $stage
+          Copy-Item "publish/e_sqlite3.dll" $stage
+          Copy-Item "README.md" $stage
+          Copy-Item "board_path.txt.sample" $stage
+          New-Item -ItemType Directory -Force -Path "dist" | Out-Null
+          Compress-Archive -Path "$stage/*" -DestinationPath "dist/$name.zip" -Force
+          Get-Item "dist/$name.zip" | Select-Object FullName, Length
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Smart2To-${{ env.VERSION }}-win-x64
+          path: dist/Smart2To-${{ env.VERSION }}-win-x64.zip
+
+      - name: Create GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:TAG "dist/Smart2To-$env:VERSION-win-x64.zip" `
+            --title "Smart2To $env:VERSION" `
+            --notes "Windows x64 build of Smart2To $env:VERSION. Requires .NET 7 Desktop Runtime."

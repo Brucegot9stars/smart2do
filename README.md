@@ -29,6 +29,19 @@ dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile
 
 > 注意：单文件发布**不会**把 `e_sqlite3.dll` 打进去，需与 exe 同目录存在。
 
+## 版本与发布
+
+- 本地开发默认版本号写在 `DesktopMemo.csproj` 的 `<Version>`（当前 `1.0.0`）。
+- 发布由 Git 标签驱动：推送形如 `v1.2.3` 的标签后，GitHub Actions 自动构建并创建 GitHub Release，产物为 `Smart2To-<版本>-win-x64.zip`（含 exe、`e_sqlite3.dll`、README 与 `board_path.txt.sample`）。
+
+```bash
+git tag v1.0.0
+git push origin main
+git push origin v1.0.0
+```
+
+工作流文件：`.github/workflows/release.yml`；标签版本号会通过 `-p:Version=` 覆盖 csproj 默认版本。
+
 ## 自检
 
 ```bash
